@@ -2,7 +2,7 @@
 
 ## 1　启动与重置
 
-在 feat/remittance-flow 分支的 Codespaces 终端运行以下命令。如果旧服务占用端口，先在其终端按 Ctrl+C。打开「端口」中的 8501。
+在Codespaces 终端运行以下命令。如果旧服务占用端口，先在其终端按 Ctrl+C。打开「端口」中的 8501。
 
 ```
 git pull --ff-only origin feat/remittance-flow
