@@ -1,19 +1,51 @@
-# RemitGuide demo manual
+# RemitGuide Demo Manual
 
 [Chinese manual](README_CN.md)
 
-RemitGuide simulates a personal remittance from mainland China to Hong Kong. Identity checks compare the input format and the local recipient record. They do not authenticate a government document or store the full document number on the order.
+RemitGuide simulates personal same-name cross-border remittances from Mainland China to Hong Kong under Payment Connect (FPS-IBPS). It implements standardized multi-bank FX cost comparison, overnight pre-flight validation with rate locking, a local Participating Bank Open API consent gateway (`bank_portal.py`), and a 200-case comparative evaluation suite (`synthetic_data.py`). All customer profiles, quotes, and bank records are fictional teaching data. Full identity document numbers, bank account numbers, and street-level addresses are never exposed in API responses or persisted on order receipts.
 
-## Start the demo
+## 1. Startup, Gateway, and Navigation
 
-In Codespaces on branch `feat/remittance-flow`, stop any previous server with Ctrl+C, then run:
+Start the main RemitGuide application on port 8501 from the project directory:
 
 ```bash
-git pull --ff-only origin feat/remittance-flow
 python -m streamlit run demo.py --server.address 0.0.0.0 --server.port 8501
 ```
 
-Open port 8501 in your browser. The interface supports Chinese and English. The default paying bank is Bay Bank, the first option. The other two options are Minggang Bank and Ocean Bank. Selecting a funding account fills its registered address in an editable field. For Chen Daiwen, replace an English comma with a full-width comma and press Enter to trigger a format error. Changing New Territories to Old Territories triggers an invalid region. Changing only Flat A1 to Flat B2 triggers bank review when reviewing the transfer. Restore the original address to retry.
+When `demo.py` starts, it automatically launches the local Participating Bank Open API Gateway (`bank_portal.py`) in the background on port 8502 if that port is not already active. You can also run the bank gateway in a separate terminal:
+
+```bash
+python -m streamlit run bank_portal.py --server.address 0.0.0.0 --server.port 8502
+```
+
+* **Language Switch**: Use the `Switch to English` / `切换中文` button at the top of the sidebar or the top-right corner of the main workspace. All views, tables, charts, and gateway screens share the unified language pack in `remit_language.py`.
+* **Navigation**: Switch at any time between `Transfer to Hong Kong`, `Transfer history`, `Comparative Study`, and `Bank API Gateway` in the sidebar.
+* **System Mode**: Toggle between `Enhanced (RemitGuide)` and `Baseline (Direct Submit)`. Baseline mode closes overnight (`23:00-06:59`) and submits unvalidated transfers directly at the `07:00-07:04` opening window without multi-bank quote comparison or pre-check.
+* **Reset**: Click `Clear records` in the sidebar and confirm to delete all transfers and Open API consent records for the current session and restore opening account balances.
+
+### Funding Accounts and Limits (CNY)
+
+| Funding account | Opening balance (CNY) | Per-transfer limit | Daily limit |
+| --- | ---: | ---: | ---: |
+| Zhang San | 18,000 | 12,000 | 24,000 |
+| Chen Daiwen | 32,000 | 15,000 | 20,000 |
+| Kevin James | 45,000 | 25,000 | 35,000 |
+
+Select the funding account independently of the quoting bank. Verified bookings reserve the total debit including fees; manual-review requests reserve nothing. At `07:00`, reservations convert into debits. Refunds restore the returned principal to the available balance while daily turnover remains used.
+
+### Demo Clock and Four Stages
+
+Enter a 24-hour `HH:MM` value in the sidebar and click `Apply time`:
+* `23:00-06:59`: Overnight booking, pre-flight validation, and hourly quote comparison;
+* `07:00-07:04`: Opening window submission (automatic for booked orders, manual for Baseline mode) and optional receiving-bank credit suspension notice;
+* `07:05-10:59`: Bank settlement receipts and locked-rate vs. opening-rate comparison;
+* `11:00-22:59`: Retains settlement receipts and displays returned payment refund breakdowns when applicable.
+
+Try `23:30`, `07:03`, `09:15`, and `15:00` in sequence. The sidebar line chart displays the simulated overnight reference rate (`CNY per 100 HKD`) from `23:00` to `07:00`.
+
+## 2. Valid Payers and Recipients
+
+The default quoting bank is Bay Bank; Minggang Bank and Ocean Bank are also available. Simulated receiving bank surcharges are `CNY 0` at CU Bank, `CNY 5` at Hong Kong Bank, and `CNY 0` via the Hong Kong mobile (FPS) route. Total fees are deducted from the total CNY budget prior to FX conversion.
 
 | Payer | Registered address |
 | --- | --- |
@@ -21,91 +53,77 @@ Open port 8501 in your browser. The interface supports Chinese and English. The 
 | Chen Daiwen | Flat A1, 6F, Chinese Hill, No.77 Dai Hok Lane, Sha Tin, New Territories, Hong Kong |
 | Kevin James | Flat C3, 12F, Willow House, No.32 Laurel Road, Wan Chai, Hong Kong Island, Hong Kong |
 
+| Payer | Registered English name | Document type | Fictional document number | Receiving bank | Account | Hong Kong mobile |
+| --- | --- | --- | --- | --- | --- | --- |
+| Zhang San | ZHANGSAN | Mainland resident ID | 110101199001010015 | Either bank | 1000000001 | 90000001 |
+| Chen Daiwen | CHENDAIWEN | Hong Kong identity card | A123456(3) | Hong Kong Bank | 2000000002 | 90000002 |
+| Kevin James | Kevin James | Passport | P00000001 | Either bank | 2000000003 | 90000003 |
 
-## Funding accounts and clock
+## 3. Bank Open API Authorization Workflow
 
-| Funding account | Opening balance (CNY) | Per-payment cap | Daily cap |
-| --- | ---: | ---: | ---: |
-| Zhang San (first) | 18,000 | 12,000 | 24,000 |
-| Chen Daiwen (second) | 32,000 | 15,000 | 20,000 |
-| Kevin James (third) | 45,000 | 25,000 | 35,000 |
+Under `Open API Consent` in the sidebar, `Require Bank Approval` is enabled by default to demonstrate consent-gated, minimal-exposure data exchange between RemitGuide and participating banks:
 
-Select the funding account independently of the quote provider. Bookings reserve the total including fees; manual-review requests reserve nothing. At opening the reservation converts to a debit. A refund restores the actual amount to the balance; daily turnover remains used. Each demo link represents one business day. Rewinding leaves usage intact; confirming Clear Records restores the opening values. Older records without a funding account are attributed to the first account.
+1. **Send Request**: Click any of the five Open API buttons (`Account Profile`, `FX Quotes`, `Remittance`, `Confirmation`, or `Refund`) in `demo.py`. A `PENDING` request is recorded in the shared local SQLite database.
+2. **Inspect and Authorize**: Approve the request directly in the consent dialog, in the embedded `Bank API Gateway` view, or in the standalone bank portal on port `8502` (`Open Bank Gateway (8502)`). Each request displays the incoming payload, internal bank verification notes (retained inside the bank), and the sanitized response payload.
+3. **Automatic Sync**: Once `Approve and Return Data` is clicked, `demo.py` automatically detects the approval and loads the authorized balances, quotes, pre-check results, booking confirmation, or refund breakdown. Rejecting a request blocks data access until re-authorized.
+4. **Instant Mode**: Turn off `Require Bank Approval` in the sidebar (or enable `Auto-approve incoming requests` in the bank gateway) to bypass manual per-call approval during rapid testing.
 
-Type a 24-hour HH:MM value in the sidebar and confirm it. 23:00–06:59 is booking and hourly pricing; 07:00–07:04 shows submitted payments; 07:05–10:59 shows bank receipts; 11:00–22:59 keeps receipts visible and appends the refund list. Try 23:30, 07:03, 09:15 and 15:00. The chart at the bottom of the sidebar shows one simulated official reference rate (CNY per 100 HKD) in overnight order. All three bank quotes exceed this benchmark at each hour; compare them in the bank selector section.
+## 4. Run a Complete Remittance Timeline
 
-## Valid recipients
+1. Set the sidebar time to `02:00`. Keep the default payer (`Zhang San`), `Bay Bank`, `CNY 5,000` total debit, `HKD` currency, and `CU Bank`.
+2. Authorize `Account Profile Open API` and `FX Quotes Open API` (if `Require Bank Approval` is enabled) to load the `CNY 18,000.00` balance and side-by-side quotes across the three banks. Bay Bank charges a `CNY 10.00` fee, converts `CNY 4,990.00` at `92.62 CNY / 100 HKD`, and estimates `HKD 5,387.61` credited.
+3. Click `Next · Request Pre-check` (or `Review transfer` in instant mode) and approve `Remittance Open API`. The review panel confirms `Pre-check passed`.
+4. Click `Confirm · Request Rate Lock` and approve `Confirmation Open API` to reserve capacity, lock the rate, and navigate to `Transfer history`.
+5. Set the clock to `07:00` (`Apply time`). The booked transfer enters `Pending confirmation`, debited at the locked `92.62` rate.
+6. Advance the clock to `07:05` to view the bank settlement receipt and rate-lock comparison dialog.
+7. **Simulate a Return**: At `07:00`, open the pending transfer in `Transfer history`, expand `Receiving bank notice`, and click `Suspend credit for this transfer`. Advance to `07:05` to inspect the return notice, then advance to `11:00` and authorize `Refund Open API` to view the returned CNY principal and retained fee breakdown.
 
-| Registered English name | Receiving bank | Account | Hong Kong phone | Document type | Fictional document number |
-| --- | --- | --- | --- | --- | --- |
-| ZHANGSAN | Either bank | 1000000001 | 90000001 | Mainland resident ID (first option) | 110101199001010015 |
-| CHENDAIWEN | Hong Kong Bank (second option) | 2000000002 | 90000002 | Hong Kong resident ID (second option) | A123456(3) |
-| Kevin James | Either bank | 2000000003 | 90000003 | Passport (third option) | P00000001 |
+## 5. Field-by-Field Validation Reference
 
-Simulated receiving fees are CNY 0 at CU Bank and CNY 5 at Hong Kong Bank, added to the sending fee before conversion. The mobile route has no receiving surcharge. Zhang San and Kevin use the listed demo number at either bank. Selecting CU Bank for Chen opens an account-not-found dialog and blocks booking.
-
-For an account transfer, enter the bank and account number. For a mobile transfer, enter the eight-digit phone number. Both routes require the English name, document type and document number. Switching the payer loads their own receiving details.
-
-## Run a successful payment
-
-1. Set the sidebar clock to 02:00. Keep the default recipient and enter a total payment of CNY 5,000. Review the payment and optionally compare the three banks.
-2. The default bank deducts a CNY 10 fee. At 92.62 CNY per 100 HKD, the recipient receives HKD 5,387.61. Confirm the booking to lock the rate.
-3. Move the clock to 07:00 to submit the booking. At 07:05, the screen automatically shows receipts for all submitted orders. Every normal order is pending at 07:00 and confirms settlement at 07:05, for any recipient and either currency. With no submitted orders, the screen reports that there are no valid orders.
-4. At 11:00, all original receipts remain visible, followed by a separate list of returned orders. If every payment succeeded, or no orders were submitted, the refund section is hidden. Correcting an input error before booking does not cause a refund.
-5. For a return, use any recipient and either currency. At 07:00, open the pending order, expand the simulated receiving-bank notice and send a suspension notice for that payment. The 07:05 receipt explains the return; the 11:00 receipt breaks down the refund. Other transactions settle normally.
-
-Skipping directly to 11:00 processes intermediate events. Moving the clock backwards does not debit a settled payment again. To start over, use the sidebar clear-records button. Cancel keeps the records. Confirm deletes only the records for the current demo link. Move the clock back to 23:00 for a new booking.
-
-## Change one field at a time
-
-After editing a field, select the review-payment button. Restore the valid field before trying the next example.
-
-| Change | Expected result |
+| Input modification | Expected behavior |
 | --- | --- |
-| Clear the name | Name required |
-| Enter ZhangSan, ZHANG SAN, Chinese characters, or CHEN DAIWEN for the corresponding pinyin recipient | Use uppercase English letters with no spaces |
-| Change ZHANGSAN to ZHANGSI | Registered name mismatch |
-| Enter kevin  james for Kevin James | Accepted despite case and spacing differences |
-| Change Kevin James to Kevin Jones | Check English name spelling |
-| Choose passport for ZHANGSAN | Document type mismatch |
-| Clear the document number, shorten the mainland ID, remove the Hong Kong ID parentheses, or shorten the passport | Check document format |
-| Change one digit while preserving the format | Document number does not match the recipient |
-| Change the last digit of the default account | Recipient details cannot be verified |
-| Use fewer than 8 or more than 16 account digits, full-width digits, spaces or letters | Account format error |
-| Enter a seven-digit phone, a country prefix, or full-width digits | Phone must contain eight ASCII digits |
-| Change the mobile number to 90000009 | No registered mobile payment route |
-| Set the default bank payment to CNY 10 or less | Payment must exceed the fee |
-| Start fresh with Zhang San and enter 12,001 | Per-payment cap exceeded; 12,000 is accepted |
-| Reserve 12,000 with Zhang San, then request 6,001 | Insufficient available balance; 6,000 remains |
-| Reserve 15,000 with Chen Daiwen, then request 5,001 | Daily allowance exceeded; 5,000 remains |
-| Confirm 24:00 or 07:60 | Invalid time; previous confirmed time remains active |
-| Review at 01:00, then move the clock to 02:00 before confirming | Quote expired; compare and accept the refreshed quote |
-| Book each recipient in both HKD and CNY | All six combinations are supported; CNY uses rate 1, HKD uses the bank quote |
-| Use another registered recipient’s number with the original name and document | Cross-record verification fails |
-| Correct invalid input and book again | Pending at 07:00, settled at 07:05; no return at 11:00 |
-| Save only a manual-review request | No valid submitted order at 07:05; no debit |
-| Submit two payments and suspend just one at 07:00 | Two distinct receipts at 07:05; both receipts remain visible at 11:00, with one refund listed below |
-| Query repeatedly or rewind and advance again | Same reference and no duplicate submission or debit |
-| Cancel the clear-records dialog, then repeat and confirm | Cancel preserves records; after confirmation both receipt views are empty |
+| Clear the recipient name | Prompts to enter the recipient's name |
+| Select CU Bank for Chen Daiwen | Pre-check reports `Receiving account not found` (opens account-check dialog immediately in instant mode) |
+| Change the last digit of Zhang San's account to 9 | Recipient details could not be verified |
+| Enter fewer than 8 or more than 16 account digits, spaces, letters, or full-width digits | Reports ASCII digit and length requirements |
+| Enter a 7-digit phone, `+852` prefix, or full-width digits | Phone must contain 8 ASCII digits |
+| Change the mobile number to `90000009` (8 ASCII digits) | No registration matches this phone number |
+| Set Bay Bank total debit to `CNY 10` or less | Total must exceed the fees |
+| Start fresh with Zhang San and enter `12,001` | Per-transfer limit exceeded dialog; `12,000` is accepted |
+| Book `12,000` with Zhang San, then request `6,001` | Insufficient available balance (`6,000` remaining) |
+| Book `15,000` with Chen Daiwen, then request `5,001` | Remaining daily limit exceeded (`5,000` remaining) |
+| Confirm `24:00` or `07:60` | Invalid time warning; previous confirmed time remains active |
+| Open review at `01:00`, then change time to `02:00` before confirming | Quote expired warning showing old and new estimated credit; requires clicking `Accept updated quote` |
+| Enter `ZhangSan`, `ZHANG SAN`, or Chinese characters for a pinyin profile | Requires uppercase letters without spaces |
+| Change `ZHANGSAN` to `ZHANGSI` or `Kevin James` to `Kevin Jones` | Name does not match registration |
+| Enter `kevin  james` for `Kevin James` | Accepted after whitespace and case normalization |
+| Choose `Passport` for `ZHANGSAN` | Document type does not match profile |
+| Shorten Mainland ID, remove HKID parentheses, or shorten passport number | Invalid document number format |
+| Change one digit in a valid document number | Document number does not match profile |
+| Replace an English comma in the address with a full-width comma | Immediate address punctuation format error |
+| Change `New Territories` to `Old Territories` | Invalid Hong Kong district combination |
+| Change only `Flat A1` to `Flat B2` | Routed to `Under bank review`; reserves zero quota and prevents blind 07:00 submission |
+| Use another registered recipient's account with the original payer's name and ID | Blocked for violating own-account transfer rules |
+| Rewind and re-advance the clock or query repeatedly | Idempotent state machine preserves the same transaction ID without duplicate debits |
 
-The address region is case-sensitive. A punctuation error is reported before a region mismatch. Document formats, receiving limits and rates are teaching assumptions.
+## 6. Comparative Study and Synthetic Dataset (`synthetic_data.py`)
 
-## Same-name transfer and refund receipts
+Open `Comparative Study` in the sidebar to run live evaluations directly against `demo.py`'s pricing, validation, and state-machine logic over the **200 rule-based synthetic cases** defined in `synthetic_data.py` (covering all 8 scenario categories in Sections 4.2.1 and 5.4 of the proposal), with one-click CSV export:
 
-Selecting Chen loads his registered name, Hong Kong Bank, HKID and account. Replacing the entire set with Zhang’s data fails verification. Pending returns and completed returns show zero credited to the recipient. Refunds return the CNY principal and retain only the original fees. Historical settlements keep their booked amounts. Use the sidebar language button. Successful receipts compare the locked amount with the same bank at opening and display a single credit difference. Locking does not guarantee a better rate.
+1. **Three-Group Ablation Study**:
+   * **Baseline (Direct at 07:00)**: Submits unvalidated requests at opening; achieves a `48.0%` (`96/200`) `07:05` settlement rate with `47.0%` (`94/200`) avoidable clearing rejections.
+   * **Client-Only Check (No Open API)**: Catches local syntax/format errors and lifts settlement to `64.0%` (`128/200`), but misses cross-bank account, unregistered FPS, profile, and cap mismatches (`31.0%` avoidable clearing rejections remain).
+   * **RemitGuide Enhanced (Full)**: Combines local checks with cross-bank Open API pre-validation and multi-bank rate locking, raising `07:05` settlement to `82.0%` (`164/200`) and reducing **avoidable clearing rejections to `0.0%`** by resolving fixable errors overnight and blocking restricted/review cases pre-window.
+2. **Cost & Rate-Lock Analysis**: Evaluates all-in cost (`bps`) across 7 transfer tiers (`CNY 500` to `CNY 25,000`), 3 quoting banks, and 3 receiving routes, and quantifies overnight FX range elimination via rate locking.
+3. **8-Scenario Matrix & Single-Case Replay**: Breaks down outcomes across all 8 scenario types and replays event timelines side by side for any individual synthetic case.
+4. **Privacy & Anti-Enumeration Audit**: Verifies `0` sensitive record leaks across 5 enumeration attack probes and all 600 experiment runs.
 
-Selecting a quote provider displays all three quotes. The disabled Open API button marks the planned bank quote interface. Bank status appears automatically. Refund records appear only for returned payments.
+## 7. Core Open API Interface Contracts
 
-Section 5.3 of the proposal specifies three core interfaces. RemitGuide Remittance Open API marks payee and transfer entry, Confirmation Open API marks pre-order review, and Refund Open API marks returned orders. Account Profile and FX Quotes are supporting interfaces. All buttons are disabled design placeholders.
-
-[Hong Kong Skyline Restitch – Dec 2007, David Iliff](https://commons.wikimedia.org/wiki/File:Hong_Kong_Skyline_Restitch_-_Dec_2007.jpg) · [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) · CSS crop and overlay.
-
-## Core interface contracts
-
-These Python methods run in-process. Workflow events invoke the methods; the disabled buttons mark their locations.
-
-| Method | Input | Response and failure handling |
-|---|---|---|
-| remittance_precheck | Transfer details and quote | Quote ID, decision and guidance. No ID number, account number or address in the response. |
-| confirm_preorder | Session, payer, quote and pre-check response | Order ID on success. A mismatched quote, blocked details or insufficient capacity prevents an executable booking. |
-| refund_settlement | Order awaiting refund | Order ID, currency, refund amount and retained fee. Other states are rejected. The 11:00 clock event triggers settlement. |
+| Interface | Simulated Endpoint | Request Summary | Sanitized Response & Failure Handling |
+| --- | --- | --- | --- |
+| Account Profile Open API | `GET /open-api/v1/accounts/capacity` | Payer alias and requested capacity fields | Available balance, single-transfer cap, and remaining daily cap; raw ID stays inside the bank |
+| FX Quotes Open API | `POST /open-api/v1/fx/quotes` | Hour window, total CNY debit, target currency, receiving route | Standardized total fees, exchange rates, estimated net credit, and quote IDs for all three banks |
+| Remittance Open API (`remittance_precheck`) | `POST /open-api/v1/remittance/precheck` | Masked account/phone tail, route, document type, quote ID | Quote ID, pre-check status, and safe guidance; excludes ID numbers, full account numbers, and addresses |
+| Confirmation Open API (`confirm_preorder`) | `POST /open-api/v1/remittance/confirm` | Session, payer, quote, and pre-check decision | Order ID on success with quota reservation and rate lock; blocks executable booking if restricted or over limit |
+| Refund Open API (`refund_settlement`) | `POST /open-api/v1/remittance/refund` | Returned transfer awaiting or completing refund | Order ID, CNY principal refunded, and retained original fee; rejects non-returned states |
