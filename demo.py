@@ -181,7 +181,7 @@ def event(order, time, state, message):
     order["events"].append([time, state, message])
 
 
-def reserve(q, decision, outcome, enhanced=True):
+def reserve(q, decision, outcome, enhanced=True, submit_time="07:00"):
     order = dict(id=uuid.uuid4().hex[:12].upper(), quote=q.copy(), outcome=outcome,
                  decision=decision, enhanced=enhanced, events=[], sent=0, debit="0.00",
                  refund="0.00", used_rate=None, open_success=False, step=0)
@@ -189,7 +189,7 @@ def reserve(q, decision, outcome, enhanced=True):
     if enhanced:
         event(order, HOURS[q["hour"]], "已预约" if state == "已通过" else state, msg)
     else:
-        event(order, "07:00", "直接提交", "对照组在开窗时提交。")
+        event(order, submit_time, "直接提交", "已发起汇款申请。")
     return order
 
 
@@ -1007,11 +1007,15 @@ def fx_dialog(o):
 
 def show_receipt(o):
     q = o["quote"]
+    is_enhanced = o.get("enhanced", True)
     st.subheader(tr(o["state"]))
     st.caption(tr(f"交易参考编号 {o['id']} · {q['bank']} · 报价 {q['ref']}"))
     st.caption(tr("付款账户：" + o.get("payer", "张三")))
     if q.get("receiving_bank"):
-        st.caption(tr(f"收款行：{q['receiving_bank']} · 收款手续费 {q['receiving_fee']} CNY（已计入总手续费）"))
+        if is_enhanced:
+            st.caption(tr(f"收款行：{q['receiving_bank']} · 收款手续费 {q['receiving_fee']} CNY（已计入总手续费）"))
+        else:
+            st.caption(tr(f"收款行：{q['receiving_bank']}"))
     if o.get("parent"):
         st.caption(tr("关联原交易 " + o["parent"]))
     cols = st.columns(3)
@@ -1019,17 +1023,20 @@ def show_receipt(o):
     cols[1].metric(tr("确认退回 · CNY"), o["refund"])
     credited = q["net"] if o["state"] == "已到账" else "0.00" if o["state"] in ("已退汇", "退款在途", "已拒绝", "未提交") else "待确认"
     cols[2].metric(tr(f"收款人实际到账 · {q['currency']}"), tr(credited))
-    st.write(tr(f"预约报价 {rate_label(q)}　｜　实际执行汇率 {rate_label(q) if o['used_rate'] else '待执行'}　｜　提交次数 {o['sent']}"))
+    if is_enhanced:
+        st.write(tr(f"预约报价 {rate_label(q)}　｜　实际执行汇率 {rate_label(q) if o['used_rate'] else '待执行'}　｜　提交次数 {o['sent']}"))
+    else:
+        st.write(tr(f"执行汇率 {rate_label(q) if o['used_rate'] else rate_label(q)}　｜　提交次数 {o['sent']}"))
     if o["state"] == "已退汇":
         if D(o["refund"]) == D(o["debit"]) - D(q["fee"]):
             st.info(tr(f"原扣款 {o['debit']} − 原手续费 {q['fee']} = 实退 {o['refund']} CNY。"))
         else:
             st.caption(tr("历史回执 · 按原交易规则结算"))
-    if o["state"] == "已到账":
+    if is_enhanced and o["state"] == "已到账":
         if st.button(tr("查看锁价比较"), key="fx_" + o["id"]):
             st.session_state.fx_opened = True
             fx_dialog(o)
-    if o["sent"]:
+    if is_enhanced and o["sent"]:
         at_open = quote(q["bank"], 8, q["total"], q["currency"])
         st.caption(tr(f"07:00 市场参考汇率 {rate_label(at_open)} · 订单确认汇率 {rate_label(q)}"))
     for stamp, state, msg in o["events"]:
@@ -1120,27 +1127,51 @@ def _map_tr(items):
     return {x: tr(x) for x in items}.get
 
 
-def baseline_direct_payment(owner):
+def standard_bank_payment(owner, stamp, step):
+    """标准商业银行个人网银汇款界面（无多银行比价、无实时预检与锁价功能）。"""
     eng_flag = int(bool(st.session_state.get("english", False)))
-    st.header(tr("07:00 开窗直接提交（基线对照版）"))
+    st.header(tr("向香港汇款"))
     st.markdown(
         tr(
-            '<div class="route"><strong>基线对照组</strong>'
-            '<span> ────── → </span><strong>07:00 盲提直连模式</strong>'
-            '<small>无多银行比价 · 无夜间跨行预检 · 格式或跨行档案错误将在提交后直接触发银行清算拒付</small></div>'
+            '<div class="route"><strong>中国内地</strong>'
+            '<span> ────── → </span><strong>中国香港</strong>'
+            '<small>个人跨境汇款 · 跨境支付通</small></div>'
         ),
         unsafe_allow_html=True,
     )
+
     left, right = st.columns(2)
     with left.container(border=True):
-        holder = st.selectbox(tr("付款账户"), list(ACCOUNTS), format_func=_map_tr(ACCOUNTS), key=f"base_holder_{eng_flag}")
-        profile = PROFILES[holder]
-        address = st.text_input(tr("付款人登记地址（模拟）"), PAYER_ADDRESSES[holder], key="base_addr_" + holder)
+        st.subheader(tr("付款账户资料"))
         bank = st.selectbox(tr("付款银行"), BANKS, format_func=_map_tr(BANKS), key=f"base_bank_{eng_flag}")
-        budget = st.number_input(tr("付款总额 · CNY（含手续费）"), 0.01, 1000000.0, 5000.0, step=100.0, key="base_budget")
-        currency = st.selectbox(tr("收款币种"), ("HKD", "CNY"), format_func=_map_tr(("HKD", "CNY")), key=f"base_curr_{eng_flag}")
+        holder_list = list(ACCOUNTS)
+        cur_holder = st.session_state.get("base_selected_holder", holder_list[0])
+        holder = st.selectbox(
+            tr("付款账户"),
+            holder_list,
+            index=holder_list.index(cur_holder) if cur_holder in holder_list else 0,
+            format_func=_map_tr(holder_list),
+            key=f"base_holder_{eng_flag}",
+        )
+        st.session_state["base_selected_holder"] = holder
+        profile = PROFILES[holder]
+        available = capacity(holder, orders(owner))
+        st.metric(tr("可用余额 · CNY"), f"{available[0]:,.2f}")
+        address = st.text_input(tr("付款人登记地址（模拟）"), PAYER_ADDRESSES[holder], key="base_addr_" + holder)
+
     with right.container(border=True):
-        method = st.radio(tr("收款方式"), ("银行账户", "香港手机号"), horizontal=True, format_func=_map_tr(("银行账户", "香港手机号")), key=f"base_method_{eng_flag}")
+        st.subheader(tr("收款人资料"))
+        methods = ("银行账户", "香港手机号")
+        cur_method = st.session_state.get("base_selected_method", methods[0])
+        method = st.radio(
+            tr("收款方式"),
+            methods,
+            index=methods.index(cur_method) if cur_method in methods else 0,
+            horizontal=True,
+            format_func=_map_tr(methods),
+            key=f"base_method_{eng_flag}",
+        )
+        st.session_state["base_selected_method"] = method
         recipient_bank = (
             st.selectbox(
                 tr("香港收款银行"),
@@ -1168,14 +1199,29 @@ def baseline_direct_payment(owner):
             key="base_num_" + holder + method,
         )
 
-    if st.button(tr("直接提交至清算网络"), type="primary"):
+    with left.container(border=True):
+        st.subheader(tr("汇款金额"))
+        budget = st.number_input(tr("付款总额 · CNY（含手续费）"), 0.01, 1000000.0, 5000.0, step=100.0, key="base_budget")
+        currency = st.selectbox(tr("收款币种"), ("HKD", "CNY"), format_func=_map_tr(("HKD", "CNY")), key=f"base_curr_{eng_flag}")
+        bank_only_q = quote(bank, 8, budget, currency, "")
+        st.caption(f"{tr('本行参考汇率')}：{rate_label(bank_only_q)}　｜　{tr('本行汇款手续费')}：{bank_only_q['fee']} CNY")
+
+    in_service_hours = step >= 1
+    if not in_service_hours:
+        st.info(tr("服务时间：每日 07:00–23:00（香港时间）。当前不在服务时段内，暂不受理跨境汇款。"))
+
+    if st.button(tr("确认汇款"), type="primary", disabled=not in_service_hours):
         q = quote(bank, 8, budget, currency, recipient_bank)
-        data = dict(holder=holder, name=name, method=method, number=number, bank=recipient_bank,
-                    address=address, document=document, sample_id=sample_id)
-        decision = _full_bank_evaluation(data, q, NORMAL)
-        order = reserve(q, decision, "延迟回执", enhanced=False)
+        data = dict(
+            holder=holder, name=name, method=method, number=number,
+            bank=recipient_bank, address=address, document=document, sample_id=sample_id,
+        )
+        cap_err = limits_message(D(q["total"]), available)
+        decision = ("受限", cap_err) if cap_err else _full_bank_evaluation(data, q, NORMAL)
+        order = reserve(q, decision, "延迟回执", enhanced=False, submit_time=stamp)
         order.update(payer=holder, parent=None)
-        advance(order, 1)
+        for s in range(1, max(2, step) if step >= 2 else 2):
+            advance(order, s)
         with connect() as con:
             con.execute("INSERT OR IGNORE INTO orders VALUES(?,?,?)", (owner, order["id"], json.dumps(order, ensure_ascii=False)))
         st.session_state.page = "汇款记录"
@@ -1186,13 +1232,6 @@ def payment(owner, clock):
     eng_flag = int(bool(st.session_state.get("english", False)))
     st.header(tr("向香港汇款"))
     st.markdown(tr('<div class="route"><strong>中国内地</strong><span> ────── → </span><strong>中国香港</strong><small>跨境支付通 · 本人账户汇款 · 教学模拟</small></div>'), unsafe_allow_html=True)
-
-    if st.session_state.get("version_mode") == "baseline":
-        st.warning(
-            "**" + tr("传统跨境支付通道夜间停业") + "**\n\n"
-            + tr("基线对照版在非交易时段（23:00–06:59）不支持预约、比价与预检。请将左侧时间调至 07:00–07:04 开窗时段直接提交。")
-        )
-        return
 
     require_consent = st.session_state.get("require_api_consent", True)
 
@@ -1681,13 +1720,13 @@ def main():
 
     _watch_api_updates(owner)
 
-    # 侧边栏顶部与主界面右上角同步保留语言切换入口，防止侧边栏折叠时找不到切换按钮
+    is_std_bank = st.session_state.get("version_mode") == "baseline"
     lang_btn_label = "切换中文" if st.session_state.get("english") else "Switch to English"
-    st.sidebar.title("RemitGuide")
+    st.sidebar.title(tr("个人网银") if is_std_bank else "RemitGuide")
     if st.sidebar.button(lang_btn_label, key="sidebar_lang_btn", width="stretch"):
         st.session_state.english = not st.session_state.get("english", False)
         st.rerun()
-    st.sidebar.caption(tr("个人银行 · 教学模拟"))
+    st.sidebar.caption(tr("个人跨境汇款 · 跨境支付通" if is_std_bank else "个人银行 · 教学模拟"))
 
     top_spacer, top_lang_col = st.columns([5.2, 1])
     if top_lang_col.button(lang_btn_label, key="main_top_lang_btn", width="stretch"):
@@ -1695,12 +1734,21 @@ def main():
         st.rerun()
 
     st.sidebar.markdown(f"**{tr('功能导航')}**")
-    nav_items = (
-        ("向香港汇款", tr("向香港汇款")),
-        ("汇款记录", tr("汇款记录")),
-        ("对比实验", tr("对比实验")),
-        ("银行接口网关", tr("银行接口网关")),
-    )
+    if is_std_bank:
+        nav_items = (
+            ("向香港汇款", tr("向香港汇款")),
+            ("汇款记录", tr("汇款记录")),
+            ("对比实验", tr("对比实验")),
+        )
+        if st.session_state.get("page") == "银行接口网关":
+            st.session_state.page = "向香港汇款"
+    else:
+        nav_items = (
+            ("向香港汇款", tr("向香港汇款")),
+            ("汇款记录", tr("汇款记录")),
+            ("对比实验", tr("对比实验")),
+            ("银行接口网关", tr("银行接口网关")),
+        )
     for nav_key, nav_label in nav_items:
         if st.sidebar.button(
             nav_label,
@@ -1717,7 +1765,7 @@ def main():
     cur_ver = st.session_state.get("version_mode", "enhanced")
     ver_labels = {
         "enhanced": tr("增强版 (RemitGuide)"),
-        "baseline": tr("基线对照版 (传统直连)"),
+        "baseline": tr("传统银行"),
     }
     ver_choice = st.sidebar.radio(
         tr("系统模式"),
@@ -1726,7 +1774,11 @@ def main():
         format_func=ver_labels.get,
         key=f"ver_radio_{eng_flag}",
     )
+    if ver_choice != cur_ver:
+        st.session_state["version_mode"] = ver_choice
+        st.rerun()
     st.session_state["version_mode"] = ver_choice
+
     if ver_choice == "enhanced":
         st.sidebar.markdown(f"**{tr('Open API 授权控制')}**")
         st.sidebar.toggle(tr("需银行端同意请求"), key="require_api_consent")
@@ -1751,7 +1803,10 @@ def main():
     h, m = map(int, stamp.split(":"))
     minutes = h * 60 + m
     step = 0 if minutes >= 1380 or minutes < 420 else 1 if minutes < 425 else 2 if minutes < 660 else 3
-    st.sidebar.caption(tr(f"已确认 {stamp} · " + ("夜间预约", "开窗提交", "银行回执", "退汇处理")[step]))
+    if not is_std_bank:
+        st.sidebar.caption(tr(f"已确认 {stamp} · " + ("夜间预约", "开窗提交", "银行回执", "退汇处理")[step]))
+    else:
+        st.sidebar.caption(f"{tr('时间')}：{stamp}")
 
     st.session_state.fx_opened = False
     st.session_state.clear_opened = False
@@ -1760,23 +1815,24 @@ def main():
         if _claim_dialog():
             confirm_clear(owner)
 
-    with st.sidebar:
-        st.markdown(tr("**官方参考汇率（模拟）**"))
-        st.caption(tr("每 100 港元所需人民币 · 香港时间"))
-        c_time = tr("时间")
-        c_rate = tr("参考汇率")
-        points = pd.DataFrame({c_time: HOURS, c_rate: [float(rate) for rate in REFERENCE]})
-        chart = alt.Chart(points).mark_line(color="#176BA0", strokeWidth=3, opacity=0.78, point=True).encode(
-            x=alt.X(f"{c_time}:O", sort=list(HOURS), title=None,
-                    axis=alt.Axis(values=list(HOURS[::2]), labelAngle=0)),
-            y=alt.Y(f"{c_rate}:Q", title=None, scale=alt.Scale(zero=False),
-                    axis=alt.Axis(format=".2f", tickCount=4)),
-            tooltip=[alt.Tooltip(f"{c_time}:O", title=c_time), alt.Tooltip(f"{c_rate}:Q", title=c_rate, format=".2f")])
-        chart = chart.properties(background="transparent", height=165).configure_view(fill="transparent", strokeOpacity=0).configure_axis(gridOpacity=.14, domain=False)
-        st.altair_chart(chart, theme=None)
+    if not is_std_bank:
+        with st.sidebar:
+            st.markdown(tr("**官方参考汇率（模拟）**"))
+            st.caption(tr("每 100 港元所需人民币 · 香港时间"))
+            c_time = tr("时间")
+            c_rate = tr("参考汇率")
+            points = pd.DataFrame({c_time: HOURS, c_rate: [float(rate) for rate in REFERENCE]})
+            chart = alt.Chart(points).mark_line(color="#176BA0", strokeWidth=3, opacity=0.78, point=True).encode(
+                x=alt.X(f"{c_time}:O", sort=list(HOURS), title=None,
+                        axis=alt.Axis(values=list(HOURS[::2]), labelAngle=0)),
+                y=alt.Y(f"{c_rate}:Q", title=None, scale=alt.Scale(zero=False),
+                        axis=alt.Axis(format=".2f", tickCount=4)),
+                tooltip=[alt.Tooltip(f"{c_time}:O", title=c_time), alt.Tooltip(f"{c_rate}:Q", title=c_rate, format=".2f")])
+            chart = chart.properties(background="transparent", height=165).configure_view(fill="transparent", strokeOpacity=0).configure_axis(gridOpacity=.14, domain=False)
+            st.altair_chart(chart, theme=None)
 
     pending_modal_req = st.session_state.get("active_api_modal_req")
-    if pending_modal_req and _claim_dialog():
+    if pending_modal_req and not is_std_bank and _claim_dialog():
         open_bank_consent_dialog(pending_modal_req)
 
     if st.session_state.get("page") == "对比实验":
@@ -1788,11 +1844,17 @@ def main():
 
     if step:
         advanced = orders(owner, step)
-    if step == 1:
-        if st.session_state.get("version_mode") == "baseline" and st.session_state.get("page") == "向香港汇款":
-            baseline_direct_payment(owner)
+
+    # 传统银行界面：标准网银付款表单与标准回执流转
+    if is_std_bank:
+        if st.session_state.get("page") == "向香港汇款":
+            standard_bank_payment(owner, stamp, step)
         else:
             history(owner)
+        return
+
+    if step == 1:
+        history(owner)
         return
     if step >= 2:
         st.header(tr("07:05 银行回执"))
@@ -1804,7 +1866,7 @@ def main():
             receipt = dict(o, events=events, state=events[-1][1], refund="0.00")
             with st.expander(tr("订单 " + o["id"] + " · " + receipt["state"]), expanded=True):
                 show_receipt(receipt)
-        unseen = [o for o in submitted if o["state"] == "已到账" and o["id"] not in st.session_state.get("fx_seen", set())]
+        unseen = [o for o in submitted if o.get("enhanced", True) and o["state"] == "已到账" and o["id"] not in st.session_state.get("fx_seen", set())]
         if unseen and not st.session_state.get("fx_opened") and not st.session_state.get("clear_opened") and _claim_dialog():
             st.session_state.fx_seen = st.session_state.get("fx_seen", set()) | {o["id"] for o in unseen}
             fx_dialog(unseen[0])

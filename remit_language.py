@@ -49,8 +49,9 @@ _STRINGS = """
 受限|Restricted
 待授权|Authorization required
 待补资料|Details required
-直接提交|Submitted at opening
-对照组在开窗时提交。|Baseline payment submitted at opening.
+直接提交|Submitted
+对照组在开窗时提交。|Transfer request initiated.
+已发起汇款申请。|Transfer request initiated.
 执行前余额不足，未扣款。|Insufficient balance at execution. No debit made.
 已发送至模拟银行。|Sent to the simulated bank.
 银行拒绝本次交易，未扣款。|Bank rejected the transfer. No debit made.
@@ -184,9 +185,16 @@ _STRINGS = """
 功能导航|Navigation
 对比实验|Comparative Study
 银行接口网关|Bank API Gateway
-系统模式|System Mode
-增强版 (RemitGuide)|Enhanced (RemitGuide)
-基线对照版 (传统直连)|Baseline (Direct Submit)
+系统模式|Interface
+增强版 (RemitGuide)|RemitGuide
+基线对照版 (传统直连)|Standard Bank
+传统银行|Standard Bank
+个人跨境汇款 · 跨境支付通|Personal Cross-border Transfer · Payment Connect
+个人网银|Personal Banking
+本行参考汇率|Exchange rate
+本行汇款手续费|Transfer fee
+执行汇率|Execution rate
+服务时间：每日 07:00–23:00（香港时间）。当前不在服务时段内，暂不受理跨境汇款。|Service hours: 07:00-23:00 HKT daily. Cross-border transfers are unavailable outside service hours.
 Open API 授权控制|Open API Consent
 需银行端同意请求|Require Bank Approval
 打开独立银行网关 (8502)|Open Bank Gateway (8502)

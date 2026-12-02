@@ -20,7 +20,7 @@ python -m streamlit run bank_portal.py --server.address 0.0.0.0 --server.port 85
 
 * **Language Switch**: Use the `Switch to English` / `切换中文` button at the top of the sidebar or the top-right corner of the main workspace. All views, tables, charts, and gateway screens share the unified language pack in `remit_language.py`.
 * **Navigation**: Switch at any time between `Transfer to Hong Kong`, `Transfer history`, `Comparative Study`, and `Bank API Gateway` in the sidebar.
-* **System Mode**: Toggle between `Enhanced (RemitGuide)` and `Baseline (Direct Submit)`. Baseline mode closes overnight (`23:00-06:59`) and submits unvalidated transfers directly at the `07:00-07:04` opening window without multi-bank quote comparison or pre-check.
+* **Interface**: Switch between `RemitGuide` and `Standard Bank` in the sidebar. `Standard Bank` presents a conventional single-bank online remittance form (showing only that bank's exchange rate and transfer fee, open daily from `07:00` to `23:00` and unavailable overnight).
 * **Reset**: Click `Clear records` in the sidebar and confirm to delete all transfers and Open API consent records for the current session and restore opening account balances.
 
 ### Funding Accounts and Limits (CNY)
