@@ -220,12 +220,29 @@ def refund_settlement(order):
             "amount": str(money(D(order["debit"]) - fee)), "retained_fee": str(fee)}
 
 
+def _fmt_hhmm(total_mins: int) -> str:
+    m = total_mins % 1440
+    return f"{m // 60:02d}:{m % 60:02d}"
+
+
 def advance(o, step):
-    """幂等的银行时钟。1=07:00，2=07:05，3=11:00。"""
+    """幂等的银行时钟。
+    增强版 (enhanced=True): 1=07:00提交, 2=07:05回执, 3=11:00退汇结算。
+    传统银行 (enhanced=False): 1=07:00扣款发出(确认中), 2=07:05回执(已到账/已拒绝), 3=07:10退回回执(已退汇)。
+    """
     q = o["quote"]
+    is_enhanced = o.get("enhanced", True)
+
     if step >= 1 and o["step"] < 1 and o["state"] in ("已预约", "直接提交"):
         if o["outcome"] == "余额变动":
             event(o, "07:00", "未提交", "执行前余额不足，未扣款。")
+        elif not is_enhanced:
+            o["sent"] = 1
+            o["debit"] = q["total"]
+            o["used_rate"] = q["rate"]
+            submit_ts = o["events"][0][0] if o["events"] else "07:00"
+            event(o, submit_ts, "已提交", "已发送至清算网络。")
+            event(o, submit_ts, "确认中", "付款行已扣款，尚待收款行回执。")
         else:
             o["sent"] = 1
             event(o, "07:00", "已提交", "已发送至模拟银行。")
@@ -239,14 +256,32 @@ def advance(o, step):
                     event(o, "07:00", "已到账", "收款行已确认入账。")
                 else:
                     event(o, "07:00", "确认中", "付款行已扣款，尚待收款行回执。")
+
     if step >= 2 and o["step"] < 2 and o["state"] == "确认中":
-        if o["outcome"] == "延迟回执":
-            event(o, "07:05", "已到账", "原交易收到收款行入账回执。")
+        if not is_enhanced:
+            rej_ts = o.get("reject_time", "07:05")
+            if o["decision"][0] != "已通过" or o["outcome"] in ("银行拒绝", "退汇·仅手续费"):
+                reason = o.get("return_reason", "收款行核验未通过，拒绝入账，款项待退回。")
+                event(o, rej_ts, "已拒绝", reason)
+            else:
+                o["open_success"] = o["outcome"] == "即时到账"
+                event(o, rej_ts, "已到账", "收款行已确认入账。")
         else:
-            event(o, "07:05", "退款在途", o.get("return_reason", "收款行退回，等待退款入账。"))
-    if step >= 3 and o["step"] < 3 and o["state"] == "退款在途":
-        o["refund"] = refund_settlement(o)["amount"]
-        event(o, "11:00", "已退汇", "退款已入付款账户，原手续费不退。")
+            if o["outcome"] == "延迟回执":
+                event(o, "07:05", "已到账", "原交易收到收款行入账回执。")
+            else:
+                event(o, "07:05", "退款在途", o.get("return_reason", "收款行退回，等待退款入账。"))
+
+    if step >= 3 and o["step"] < 3:
+        if not is_enhanced and o["state"] == "已拒绝" and D(o["debit"]) > D("0"):
+            ret_ts = o.get("return_time", "07:10")
+            fee = D(q["fee"])
+            o["refund"] = str(money(max(D("0"), D(o["debit"]) - fee)))
+            event(o, ret_ts, "已退汇", "收到退回回执，款项已退回付款账户，原手续费不退。")
+        elif is_enhanced and o["state"] == "退款在途":
+            o["refund"] = refund_settlement(o)["amount"]
+            event(o, "11:00", "已退汇", "退款已入付款账户，原手续费不退。")
+
     o["step"] = max(o["step"], step)
     return o
 
@@ -337,19 +372,31 @@ def save(owner, order):
                     (owner, order["id"], json.dumps(order, ensure_ascii=False)))
 
 
-def orders(owner, step=None, only=None):
+def orders(owner, step=None, only=None, std_minutes=None):
     with connect() as con:
-        if step is not None:
+        if step is not None or std_minutes is not None:
             con.execute("BEGIN IMMEDIATE")
         rows = con.execute("SELECT body FROM orders WHERE owner=? ORDER BY rowid DESC", (owner,))
         result = [json.loads(row[0]) for row in rows]
         for order in result:
-            if step is not None and (only is None or only == order["id"]):
-                # 旧版尚未执行的预约也使用统一时间线；已产生的银行流水保留。
+            if (step is not None or std_minutes is not None) and (only is None or only == order["id"]):
                 if order["state"] == "已预约" and order["step"] == 0:
                     order["outcome"] = "延迟回执"
                     order.pop("return_reason", None)
-                advance(order, step)
+                if not order.get("enhanced", True) and std_minutes is not None:
+                    base_min = order.get("base_min", 420)
+                    if std_minutes >= 1380 or std_minutes < 420:
+                        target_step = 0
+                    elif std_minutes < base_min + 5:
+                        target_step = 1
+                    elif std_minutes < base_min + 10:
+                        target_step = 2
+                    else:
+                        target_step = 3
+                else:
+                    target_step = step if step is not None else 0
+                if target_step:
+                    advance(order, target_step)
                 con.execute("UPDATE orders SET body=? WHERE owner=? AND id=?",
                             (json.dumps(order, ensure_ascii=False), owner, order["id"]))
         return result
@@ -512,7 +559,7 @@ def run_comparative_study():
             settled = order["state"] == "已到账"
             avoidable_clearing_fail = (
                 order["sent"] == 1
-                and order["state"] == "已拒绝"
+                and order["state"] in ("已拒绝", "已退汇")
                 and case["error_layer"] in ("本地格式层", "跨行OpenAPI层")
             )
             pre_blocked = order["sent"] == 0 and order["state"] in ("受限", "待修正", "银行复核中")
@@ -1127,7 +1174,7 @@ def _map_tr(items):
     return {x: tr(x) for x in items}.get
 
 
-def standard_bank_payment(owner, stamp, step):
+def standard_bank_payment(owner, stamp, minutes, step):
     """标准商业银行个人网银汇款界面（无多银行比价、无实时预检与锁价功能）。"""
     eng_flag = int(bool(st.session_state.get("english", False)))
     st.header(tr("向香港汇款"))
@@ -1212,16 +1259,26 @@ def standard_bank_payment(owner, stamp, step):
 
     if st.button(tr("确认汇款"), type="primary", disabled=not in_service_hours):
         q = quote(bank, 8, budget, currency, recipient_bank)
+        if D(q["total"]) > available[0]:
+            if _claim_dialog():
+                limit_dialog(f"可用余额不足（可用 {money(available[0])} CNY）")
+            return
         data = dict(
             holder=holder, name=name, method=method, number=number,
             bank=recipient_bank, address=address, document=document, sample_id=sample_id,
         )
         cap_err = limits_message(D(q["total"]), available)
         decision = ("受限", cap_err) if cap_err else _full_bank_evaluation(data, q, NORMAL)
+        base_min = 420 if minutes < 425 else minutes
         order = reserve(q, decision, "延迟回执", enhanced=False, submit_time=stamp)
-        order.update(payer=holder, parent=None)
-        for s in range(1, max(2, step) if step >= 2 else 2):
-            advance(order, s)
+        order.update(
+            payer=holder,
+            parent=None,
+            base_min=base_min,
+            reject_time=_fmt_hhmm(base_min + 5),
+            return_time=_fmt_hhmm(base_min + 10),
+        )
+        advance(order, 1)
         with connect() as con:
             con.execute("INSERT OR IGNORE INTO orders VALUES(?,?,?)", (owner, order["id"], json.dumps(order, ensure_ascii=False)))
         st.session_state.page = "汇款记录"
@@ -1738,6 +1795,7 @@ def main():
         nav_items = (
             ("向香港汇款", tr("向香港汇款")),
             ("汇款记录", tr("汇款记录")),
+            ("银行回执", tr("银行回执")),
             ("对比实验", tr("对比实验")),
         )
         if st.session_state.get("page") == "银行接口网关":
@@ -1749,6 +1807,8 @@ def main():
             ("对比实验", tr("对比实验")),
             ("银行接口网关", tr("银行接口网关")),
         )
+        if st.session_state.get("page") == "银行回执":
+            st.session_state.page = "向香港汇款"
     for nav_key, nav_label in nav_items:
         if st.sidebar.button(
             nav_label,
@@ -1794,9 +1854,19 @@ def main():
         entered = st.text_input(tr("香港演示时间（HH:MM）"), "23:00", key="draft_demo_time")
         if st.form_submit_button(tr("确定时间"), width="stretch"):
             if re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", entered.strip()):
-                st.session_state.confirmed_time = entered.strip()
-                if st.session_state.get("page") in ("对比实验", "银行接口网关"):
-                    st.session_state.page = "向香港汇款"
+                new_stamp = entered.strip()
+                st.session_state.confirmed_time = new_stamp
+                nh, nm = map(int, new_stamp.split(":"))
+                nmin = nh * 60 + nm
+                if is_std_bank:
+                    has_sent = any(o.get("sent") for o in orders(owner))
+                    if 425 <= nmin < 1380 and has_sent:
+                        st.session_state.page = "银行回执"
+                    elif st.session_state.get("page") in ("对比实验", "银行接口网关", "银行回执"):
+                        st.session_state.page = "汇款记录" if has_sent and 420 <= nmin < 425 else "向香港汇款"
+                else:
+                    if st.session_state.get("page") in ("对比实验", "银行接口网关"):
+                        st.session_state.page = "向香港汇款"
             else:
                 st.error(tr("请输入有效的 24 小时时间，例如 07:03。"))
     stamp = st.session_state.confirmed_time
@@ -1843,12 +1913,34 @@ def main():
         return
 
     if step:
-        advanced = orders(owner, step)
+        advanced = orders(owner, step=step, std_minutes=minutes)
+    else:
+        advanced = orders(owner)
 
-    # 传统银行界面：标准网银付款表单与标准回执流转
+    # 传统银行界面：标准网银付款表单、确认中记录与 07:05 拒绝 / 07:10 退回回执
     if is_std_bank:
         if st.session_state.get("page") == "向香港汇款":
-            standard_bank_payment(owner, stamp, step)
+            standard_bank_payment(owner, stamp, minutes, step)
+        elif st.session_state.get("page") == "银行回执":
+            st.header(tr("07:05 银行回执"))
+            submitted = [o for o in advanced if o["sent"]]
+            if not submitted:
+                st.info(tr("无有效订单"))
+            for o in submitted:
+                ret_cut = o.get("return_time", "07:10")
+                events = [e for e in o["events"] if e[0] not in ("11:00", ret_cut)]
+                receipt = dict(o, events=events, state=events[-1][1], refund="0.00")
+                with st.expander(tr("订单 " + o["id"] + " · " + receipt["state"]), expanded=True):
+                    show_receipt(receipt)
+            returned = [o for o in submitted if o["state"] == "已退汇"]
+            if returned:
+                st.divider()
+                st.header(tr("07:10 退回记录"))
+                for o in returned:
+                    ret_cut = o.get("return_time", "07:10")
+                    ret_events = [e for e in o["events"] if e[0] in ("11:00", ret_cut)]
+                    with st.expander(tr("退款入账 · " + o["id"]), expanded=True):
+                        show_receipt(dict(o, events=ret_events))
         else:
             history(owner)
         return
@@ -1862,7 +1954,8 @@ def main():
         if not submitted:
             st.info(tr("无有效订单"))
         for o in submitted:
-            events = [e for e in o["events"] if e[0] != "11:00"]
+            ret_cut = o.get("return_time", "07:10")
+            events = [e for e in o["events"] if e[0] not in ("11:00", ret_cut)]
             receipt = dict(o, events=events, state=events[-1][1], refund="0.00")
             with st.expander(tr("订单 " + o["id"] + " · " + receipt["state"]), expanded=True):
                 show_receipt(receipt)

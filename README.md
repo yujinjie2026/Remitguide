@@ -20,7 +20,7 @@ python -m streamlit run bank_portal.py --server.address 0.0.0.0 --server.port 85
 
 * **Language Switch**: Use the `Switch to English` / `切换中文` button at the top of the sidebar or the top-right corner of the main workspace. All views, tables, charts, and gateway screens share the unified language pack in `remit_language.py`.
 * **Navigation**: Switch at any time between `Transfer to Hong Kong`, `Transfer history`, `Comparative Study`, and `Bank API Gateway` in the sidebar.
-* **Interface**: Switch between `RemitGuide` and `Standard Bank` in the sidebar. `Standard Bank` presents a conventional single-bank online remittance form (showing only that bank's exchange rate and transfer fee, open daily from `07:00` to `23:00` and unavailable overnight).
+* **Interface**: Switch between `RemitGuide` and `Standard Bank` in the sidebar. `Standard Bank` presents a conventional single-bank online remittance form (unavailable overnight `23:00-06:59`; when submitted at `07:00` with recipient/account errors, it debits and enters `Pending confirmation`, displays `Rejected` in `07:05 Bank receipts`, and settles principal minus retained fees in `07:10 Refund records`).
 * **Reset**: Click `Clear records` in the sidebar and confirm to delete all transfers and Open API consent records for the current session and restore opening account balances.
 
 ### Funding Accounts and Limits (CNY)

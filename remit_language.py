@@ -52,6 +52,10 @@ _STRINGS = """
 直接提交|Submitted
 对照组在开窗时提交。|Transfer request initiated.
 已发起汇款申请。|Transfer request initiated.
+已发送至清算网络。|Sent to clearing network.
+收款行核验未通过，拒绝入账，款项待退回。|Receiving bank verification failed. Transfer rejected; pending return.
+收到退回回执，款项已退回付款账户，原手续费不退。|Return receipt received. Principal refunded to payer; original fee retained.
+07:10 退回记录|07:10 Refund records
 执行前余额不足，未扣款。|Insufficient balance at execution. No debit made.
 已发送至模拟银行。|Sent to the simulated bank.
 银行拒绝本次交易，未扣款。|Bank rejected the transfer. No debit made.
