@@ -56,6 +56,115 @@ _STRINGS = """
 收款行核验未通过，拒绝入账，款项待退回。|Receiving bank verification failed. Transfer rejected; pending return.
 收到退回回执，款项已退回付款账户，原手续费不退。|Return receipt received. Principal refunded to payer; original fee retained.
 07:10 退回记录|07:10 Refund records
+对照组（传统银行）|Control Group (Standard Bank)
+实验组（RemitGuide）|Experimental Group (RemitGuide)
+同一批 200 笔测试汇款单，分别在传统银行与 RemitGuide 中运行并对比结果|Run the same 200 test transfers separately in Standard Bank and RemitGuide to compare outcomes
+运行对照组 (200 笔)|Run Control Group (200 Cases)
+重新运行对照组|Re-run Control Group
+运行实验组 (200 笔)|Run Experimental Group (200 Cases)
+重新运行实验组|Re-run Experimental Group
+清空重置实验|Reset Experiment
+正在运行对照组...|Running Control Group...
+对照组运行完成|Control Group Completed
+正在运行实验组...|Running Experimental Group...
+实验组运行完成|Experimental Group Completed
+尚未运行对照组，点击上方按钮开始执行。|Control Group has not been run yet. Click above to start.
+尚未运行实验组，点击上方按钮开始执行。|Experimental Group has not been run yet. Click above to start.
+请继续运行另一组，完成后自动生成两组对比图表与逐笔对照结果。|Run the other group as well to view side-by-side comparison charts and paired order details.
+处理第 1–50 笔订单|Processing transfers 1-50
+处理第 51–100 笔订单|Processing transfers 51-100
+处理第 101–150 笔订单|Processing transfers 101-150
+处理第 151–200 笔订单|Processing transfers 151-200
+07:05 成功到账|07:05 Credited
+07:05 被拒并退回|07:05 Rejected & Returned
+提交银行笔数|Submitted to Bank
+退回白扣手续费|Fees Lost on Returns
+夜间改对笔数|Fixed Overnight
+夜间提前拦住（未扣款）|Blocked Pre-window (No Debit)
+逐笔情况与成败原因 (200 笔)|Per-Transfer Details & Reasons (200)
+整体图表与 8 类场景汇总|Charts & 8-Scenario Summary
+汇率比价与隐私检查|Rate Comparison & Privacy Check
+按对比结果筛选|Filter by Comparison Outcome
+全部订单 (200 笔)|All Transfers (200)
+对照组失败 -> 实验组改对成功 (68 笔)|Control Failed -> RemitGuide Fixed & Succeeded (68)
+对照组被拒扣费 -> 实验组提前拦住免扣费 (26 笔)|Control Paid Return Fee -> RemitGuide Blocked Safely (26)
+两组均正常到账 (96 笔)|Credited in Both Groups (96)
+开窗后银行临时风控或退汇 (10 笔)|Post-07:00 Bank Risk / Return (10)
+编号|ID
+汇款人与金额|Payer & Amount
+初始填写情况（遇到了什么问题）|Initial Input Situation
+对照组结果与原因|Control Group Outcome & Reason
+实验组结果与原因|Experimental Group Outcome & Reason
+对照组状态|Control State
+实验组状态|RemitGuide State
+单笔流程左右对照查看|Side-by-Side Single Transfer Replay
+选择一笔订单查看两组详细时间线|Select a transfer to compare step-by-step timelines
+付款与报价|Payment & Quote
+处理时间线|Event Timeline
+资料填写全部正确|All input details valid
+资料填写全部正确（人民币同币种）|All input details valid (CNY transfer)
+收款号码输成了全角数字|Account or mobile number typed in full-width digits
+英文拼音未全部大写或带有空格|Pinyin name had lowercase letters or spaces
+证件号码少输位数或漏写括号|ID number missing digits or parentheses
+香港手机号多填了 +852 区号或不足 8 位|HK mobile included +852 prefix or wrong length
+英文地址里误打了中文逗号|Full-width comma typed in English address
+英文地址里的香港区域名拼写错误|Invalid HK district name in address
+选错了收款银行（陈大文在中大银行未开户）|Wrong receiving bank selected (no CU Bank account)
+填写的 8 位手机号未开通转数快收款|8-digit mobile not registered for FPS receiving
+收款账号最后一位数字输错|Last digit of account number mistyped
+证件号码填错一位数字，与银行留档不符|ID number digit did not match bank record
+证件类型选错（与开户留档不一致）|Selected ID type did not match bank record
+填了别人的收款账号（违反本人同名规定）|Entered another person's account (violates same-name rule)
+该收款账户不支持港币，仅收人民币|Receiving account accepts CNY only, not HKD
+填写金额超过了单笔汇款上限|Amount exceeded per-transfer limit
+超过当日累计上限或账户状态受限|Exceeded daily limit or account restricted
+看报价跨了整点导致旧汇率过期|Viewed quote across the hour; previous rate expired
+填写的门牌室号与银行留档地址不一致|Unit number differed from bank's registered address
+资料正确，收款行在 07:05 返回入账回执|Valid details; receiving bank confirmed at 07:05
+资料正确，但 07:00 提交后收款账户暂停入账|Valid details, but receiving account suspended credit after 07:00
+资料正确，但 07:00 执行时触发银行风控拒绝|Valid details, but rejected by bank risk check at 07:00
+成功到账：07:00 扣款提交，07:05 收款行确认入账|Credited: Debited at 07:00, confirmed at 07:05
+失败退回：07:00 提交后收款行暂停入账，07:10 退回（扣手续费）|Returned: Receiving bank suspended credit; returned minus fee at 07:10
+失败退回：07:00 提交后触发银行风控，07:05 拒绝，07:10 退回（扣手续费）|Returned: Rejected by bank risk check at 07:05; returned minus fee at 07:10
+失败退回：07:00 未检查直接扣款发出，07:05 核验失败被拒，07:10 退回（白扣手续费）|Failed & Returned: Sent without check at 07:00, rejected at 07:05, returned minus fee at 07:10
+改对后成功：夜间网页提示格式错，改对后预约锁价，07:05 到账|Fixed & Credited: Format error caught at night, fixed, rate-locked, credited at 07:05
+改对后成功：夜间银行接口预检发现不符，按提示改好后锁价，07:05 到账|Fixed & Credited: Caught by bank pre-check at night, fixed, rate-locked, credited at 07:05
+重确认后成功：夜间提示旧报价过期，确认新报价并锁价，07:05 到账|Reconfirmed & Credited: Expired quote refreshed and locked at night, credited at 07:05
+成功到账：夜间比价选最优银行并锁价，07:00 自动提交，07:05 到账|Credited: Best bank rate locked at night, auto-submitted at 07:00, credited at 07:05
+提前拦住（银行复核）：夜间发现地址与留档不符，转人工复核，07:00 不提交、不扣手续费|Held Safely (Bank Review): Address mismatch held at night; not sent at 07:00, zero fee lost
+提前拦住（不合规/超限）：夜间银行接口查出受限，拦在提交前，不扣手续费|Blocked Safely (Restricted): Caught at night before 07:00; not submitted, zero fee lost
+开窗后退汇：夜间预检通过，07:00 提交后收款行暂停入账，11:00 退回本金（扣手续费）|Post-open Return: Passed pre-check, suspended after 07:00, principal refunded at 11:00
+开窗后拒付：夜间预检通过，但 07:00 执行时银行风控拒绝（未扣款）|Post-open Rejection: Passed pre-check, rejected by bank at 07:00 execution (no debit)
+两组核心指标对比 (%)|Key Outcome Rates (%)
+200 笔订单最终处理结果对比|Final Outcome Breakdown (200 Transfers)
+07:05 成功到账率 (%)|07:05 Settlement Rate (%)
+填错或受限盲交被拒率 (%)|Avoidable Rejection Rate (%)
+1. 成功到账|1. Credited
+2. 夜间提前拦住（未扣手续费）|2. Blocked Overnight (Zero Fee Lost)
+3. 填错盲交被拒并扣费退回|3. Sent with Error & Rejected
+4. 开窗后银行风控或退汇|4. Post-07:00 Bank Risk / Return
+8 类测试场景结果汇总|8-Scenario Summary Table
+总笔数|Total Cases
+对照组成功笔数|Control Credited
+实验组成功笔数|Experimental Credited
+实验组夜间改对|Fixed Overnight
+实验组提前拦住|Blocked Overnight
+不同汇款金额与收款方式的总成本率对比 (100 bps = 1%)|Cost Rate Across Transfer Amounts & Routes (100 bps = 1%)
+预约锁价前后 23:00–07:00 到账金额波动对比|Overnight Credit Fluctuation: Unlocked vs. Locked (23:00-07:00)
+隐私保护检查（验证接口与数据库不泄露敏感信息）|Privacy Check (Verifying Zero Raw ID, Account, or Address Leakage)
+导出对照组结果 CSV|Export Control Group CSV
+导出实验组结果 CSV|Export Experimental Group CSV
+导出两组逐笔对照表 CSV|Export Paired Comparison CSV
+已完成|Completed
+200 笔测试汇款单初始情况一览|Initial Setup of 200 Test Transfers
+请点击上方按钮分别运行对照组和实验组，查看运行过程与每笔订单的具体结果。|Click the buttons above to run the Control Group and Experimental Group separately and inspect each transfer's outcome.
+对照组逐笔运行结果 (200 笔)|Control Group Per-Transfer Results (200)
+实验组逐笔运行结果 (200 笔)|Experimental Group Per-Transfer Results (200)
+5,000 CNY 不同银行与收款方式比价表|Comparison Table Across Banks & Routes (5,000 CNY)
+综合成本率(bps)|Cost Rate (bps)
+检查编号|Check ID
+检查场景|Check Scenario
+保护方式|Protection Method
 执行前余额不足，未扣款。|Insufficient balance at execution. No debit made.
 已发送至模拟银行。|Sent to the simulated bank.
 银行拒绝本次交易，未扣款。|Bank rejected the transfer. No debit made.

@@ -106,17 +106,16 @@ Under `Open API Consent` in the sidebar, `Require Bank Approval` is enabled by d
 | Use another registered recipient's account with the original payer's name and ID | Blocked for violating own-account transfer rules |
 | Rewind and re-advance the clock or query repeatedly | Idempotent state machine preserves the same transaction ID without duplicate debits |
 
-## 6. Comparative Study and Synthetic Dataset (`synthetic_data.py`)
+## 6. Comparative Study and Per-Transfer Breakdown (`synthetic_data.py`)
 
-Open `Comparative Study` in the sidebar to run live evaluations directly against `demo.py`'s pricing, validation, and state-machine logic over the **200 rule-based synthetic cases** defined in `synthetic_data.py` (covering all 8 scenario categories in Sections 4.2.1 and 5.4 of the proposal), with one-click CSV export:
+Open `Comparative Study` in the sidebar to run the same **200 rule-based test transfers** (`synthetic_data.py`, covering all 8 scenario categories in Sections 4.2.1 and 5.4 of the proposal) separately in the Control Group and Experimental Group, inspect every transfer's exact input issue and outcome reason, and export CSV results:
 
-1. **Three-Group Ablation Study**:
-   * **Baseline (Direct at 07:00)**: Submits unvalidated requests at opening; achieves a `48.0%` (`96/200`) `07:05` settlement rate with `47.0%` (`94/200`) avoidable clearing rejections.
-   * **Client-Only Check (No Open API)**: Catches local syntax/format errors and lifts settlement to `64.0%` (`128/200`), but misses cross-bank account, unregistered FPS, profile, and cap mismatches (`31.0%` avoidable clearing rejections remain).
-   * **RemitGuide Enhanced (Full)**: Combines local checks with cross-bank Open API pre-validation and multi-bank rate locking, raising `07:05` settlement to `82.0%` (`164/200`) and reducing **avoidable clearing rejections to `0.0%`** by resolving fixable errors overnight and blocking restricted/review cases pre-window.
-2. **Cost & Rate-Lock Analysis**: Evaluates all-in cost (`bps`) across 7 transfer tiers (`CNY 500` to `CNY 25,000`), 3 quoting banks, and 3 receiving routes, and quantifies overnight FX range elimination via rate locking.
-3. **8-Scenario Matrix & Single-Case Replay**: Breaks down outcomes across all 8 scenario types and replays event timelines side by side for any individual synthetic case.
-4. **Privacy & Anti-Enumeration Audit**: Verifies `0` sensitive record leaks across 5 enumeration attack probes and all 600 experiment runs.
+1. **Separate Group Execution**:
+   * **Control Group (Standard Bank)**: Click `Run Control Group (200 Cases)` to watch batch-by-batch execution. Without overnight checks or multi-bank comparison, all 200 orders are submitted and debited at `07:00`; `96 / 200` (`48.0%`) settle at `07:05`, while `104 / 200` are rejected and returned at `07:10` with `CNY 1,584.00` in fees lost on returns.
+   * **Experimental Group (RemitGuide)**: Click `Run Experimental Group (200 Cases)` to watch batch-by-batch execution. Overnight format checks and bank Open API pre-validation guide users to fix `68` correctable errors, hold `26` restricted or review cases before `07:00` with zero fee loss, and lift `07:05` settlement to `164 / 200` (`82.0%`).
+2. **Per-Transfer Details & Reasons (200)**: Lists each order's `Initial Input Situation`, `Control Group Outcome & Reason`, and `Experimental Group Outcome & Reason`, with outcome filters and a side-by-side single-transfer timeline viewer.
+3. **Charts & 8-Scenario Summary**: Compares key outcome rates, final outcome distributions across all 200 transfers, and counts across the 8 scenario categories.
+4. **Rate Comparison & Privacy Check**: Evaluates cost rates (`bps`) across 7 transfer tiers (`CNY 500` to `CNY 25,000`), 3 banks, and 3 receiving routes, compares unlocked vs. locked overnight FX ranges, and verifies `0` raw ID, account, or street-address leaks across API payloads and stored records.
 
 ## 7. Core Open API Interface Contracts
 

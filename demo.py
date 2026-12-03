@@ -7,6 +7,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import time
 import uuid
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
@@ -681,216 +682,411 @@ def experiments():
     return run_comparative_study()
 
 
+def _map_tr(opts):
+    snap = {x: tr(x) for x in opts}
+    return snap.get
+
+
+_SITUATION_MAP = {
+    "合规夜间预约（多行比价锁价）": "资料填写全部正确",
+    "合规同币种预约（CNY）": "资料填写全部正确（人民币同币种）",
+    "全角数字输入错误": "收款号码输成了全角数字",
+    "拼音大小写或空格格式不符": "英文拼音未全部大写或带有空格",
+    "证件号码格式不符": "证件号码少输位数或漏写括号",
+    "手机号带区号或位数不符": "香港手机号多填了 +852 区号或不足 8 位",
+    "英文地址误用中文全角逗号": "英文地址里误打了中文逗号",
+    "登记地址香港区域拼写无效": "英文地址里的香港区域名拼写错误",
+    "误选未开立账户的香港收款行": "选错了收款银行（陈大文在中大银行未开户）",
+    "8位手机号未登记FPS跨境收款": "填写的 8 位手机号未开通转数快收款",
+    "账号末位笔误（位数合法但查无档案）": "收款账号最后一位数字输错",
+    "证件号码数值与银行留档不符": "证件号码填错一位数字，与银行留档不符",
+    "证件类型与开户留档不一致": "证件类型选错（与开户留档不一致）",
+    "非同名他人账户拦截": "填了别人的收款账号（违反本人同名规定）",
+    "收款账户仅支持人民币入账": "该收款账户不支持港币，仅收人民币",
+    "超出单笔汇款限额": "填写金额超过了单笔汇款上限",
+    "超出日累计额度或账户状态受限": "超过当日累计上限或账户状态受限",
+    "跨整点旧报价过期重确认并锁价": "看报价跨了整点导致旧汇率过期",
+    "留档地址差异触发隐私保护复核": "填写的门牌室号与银行留档地址不一致",
+    "07:00确认中至07:05异步回执到账": "资料正确，收款行在 07:05 返回入账回执",
+    "开窗提交后收款行暂停入账退汇": "资料正确，但 07:00 提交后收款账户暂停入账",
+    "07:00执行刻实时风控拦截": "资料正确，但 07:00 执行时触发银行风控拒绝",
+}
+
+
+def _control_reason_text(case_meta, b_row):
+    if b_row["07:05有效到账"]:
+        return "成功到账：07:00 扣款提交，07:05 收款行确认入账"
+    if case_meta["category"] == "退汇":
+        return "失败退回：07:00 提交后收款行暂停入账，07:10 退回（扣手续费）"
+    if case_meta["category"] == "银行拒绝":
+        return "失败退回：07:00 提交后触发银行风控，07:05 拒绝，07:10 退回（扣手续费）"
+    return "失败退回：07:00 未检查直接扣款发出，07:05 核验失败被拒，07:10 退回（白扣手续费）"
+
+
+def _exp_reason_text(case_meta, r_row):
+    if r_row["夜间纠错挽回"]:
+        if case_meta["error_layer"] == "本地格式层":
+            return "改对后成功：夜间网页提示格式错，改对后预约锁价，07:05 到账"
+        return "改对后成功：夜间银行接口预检发现不符，按提示改好后锁价，07:05 到账"
+    if r_row["07:05有效到账"]:
+        if r_row["报价过期重确认"]:
+            return "重确认后成功：夜间提示旧报价过期，确认新报价并锁价，07:05 到账"
+        return "成功到账：夜间比价选最优银行并锁价，07:00 自动提交，07:05 到账"
+    if r_row["前置安全拦截"]:
+        if r_row["最终状态"] == "银行复核中":
+            return "提前拦住（银行复核）：夜间发现地址与留档不符，转人工复核，07:00 不提交、不扣手续费"
+        return "提前拦住（不合规/超限）：夜间银行接口查出受限，拦在提交前，不扣手续费"
+    if r_row["最终状态"] == "已退汇":
+        return "开窗后退汇：夜间预检通过，07:00 提交后收款行暂停入账，11:00 退回本金（扣手续费）"
+    return "开窗后拒付：夜间预检通过，但 07:00 执行时银行风控拒绝（未扣款）"
+
+
+def _animate_group_batches(status_title, done_title, step_pause):
+    batches = (
+        ("处理第 1–50 笔订单", 25, 50),
+        ("处理第 51–100 笔订单", 50, 100),
+        ("处理第 101–150 笔订单", 75, 150),
+        ("处理第 151–200 笔订单", 100, 200),
+    )
+    with st.status(tr(status_title), expanded=True) as status_box:
+        prog = st.progress(5)
+        for batch_label, pct, cnt in batches:
+            st.write(f"{tr(batch_label)} · {tr('已完成')} {cnt} / 200")
+            prog.progress(pct)
+            if step_pause:
+                time.sleep(step_pause)
+        status_box.update(label=tr(done_title), state="complete", expanded=False)
+
+
 def render_experiments_dashboard():
-    """渲染四维对比实验看板，统一使用 remit_language.py 实现中英切换。"""
-    st.header(tr("对比实验与机制评估"))
+    """渲染对照组与实验组分步独立运行与逐笔原因对照页面。"""
+    eng_flag = int(bool(st.session_state.get("english", False)))
+    st.header(tr("对比实验"))
     st.markdown(
-        tr(
-            '<div class="route"><strong>对照验证</strong>'
-            '<span> ────── → </span><strong>基线对照 vs. 仅前端校验 vs. RemitGuide</strong>'
-            '<small>基于 200 笔合成汇款样本 · 覆盖提案 8 类场景 · 验证全成本透明化与跨行预检机制</small></div>'
-        ),
+        f'<div class="route"><strong>{tr("对照组（传统银行）")}</strong>'
+        f'<span> vs. </span><strong>{tr("实验组（RemitGuide）")}</strong>'
+        f'<small>{tr("同一批 200 笔测试汇款单，分别在传统银行与 RemitGuide 中运行并对比结果")}</small></div>',
         unsafe_allow_html=True,
     )
 
-    all_rows = run_comparative_study()
-    df = pd.DataFrame(all_rows)
-    cost_rows, _ = run_cost_transparency_study(hour_idx=3)
-    df_cost = pd.DataFrame(cost_rows)
-    df_priv = pd.DataFrame(run_privacy_audit_study())
-
-    group_order_raw = [
-        "传统对照组（无预检直连）",
-        "仅前端校验组（无Open API）",
-        "RemitGuide 实验组（完整版）",
-    ]
-    group_order = [tr(g) for g in group_order_raw]
-
-    summary_records = []
-    for g in group_order_raw:
-        sub = df[df["实验组别"] == g]
-        n = len(sub)
-        settle_pct = round(100.0 * float(sub["07:05有效到账"].sum()) / n, 1)
-        avoidable_pct = round(100.0 * float(sub["可避免清算拒付"].sum()) / n, 1)
-        fix_pct = round(100.0 * float(sub["夜间纠错挽回"].sum()) / n, 1)
-        preblock_cnt = int(sub["前置安全拦截"].sum())
-        sent_cnt = int(sub["提交清算次数"].sum())
-        pii_leaks = int((~sub["隐私零泄露通过"]).sum())
-        summary_records.append({
-            "实验组别": g,
-            "样本总量": n,
-            "07:05有效到账笔数": int(sub["07:05有效到账"].sum()),
-            "07:05有效到账率(%)": settle_pct,
-            "夜间纠错挽回率(%)": fix_pct,
-            "提交清算网总笔数": sent_cnt,
-            "前置安全拦截笔数": preblock_cnt,
-            "可避免清算拒付率(%)": avoidable_pct,
-            "隐私明文泄露数": pii_leaks,
-        })
-    df_sum = pd.DataFrame(summary_records)
-
-    base_row = df_sum.iloc[0]
-    rg_row = df_sum.iloc[2]
-    cost_5k = df_cost[df_cost["汇款总额CNY"] == 5000]
-    extra_hkd_5k = round(float(cost_5k["预计实收HKD"].max() - cost_5k["预计实收HKD"].min()), 2)
-    total_pii_leaks = int(df_sum["隐私明文泄露数"].sum()) + int(df_priv["敏感字段泄露数"].sum())
-
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric(
-        tr("07:05 有效到账率"),
-        f"{rg_row['07:05有效到账率(%)']:.1f}%",
-        f"+{rg_row['07:05有效到账率(%)'] - base_row['07:05有效到账率(%)']:.1f}% {tr('对比基线组')} ({base_row['07:05有效到账率(%)']:.1f}%)",
-    )
-    k2.metric(
-        tr("可避免清算拒付率"),
-        f"{rg_row['可避免清算拒付率(%)']:.1f}%",
-        f"-{base_row['可避免清算拒付率(%)'] - rg_row['可避免清算拒付率(%)']:.1f}% {tr('对比基线组')} ({base_row['可避免清算拒付率(%)']:.1f}%)",
-        delta_color="inverse",
-    )
-    k3.metric(
-        tr("5,000 CNY 比价最高增收"),
-        f"+{extra_hkd_5k:.2f} HKD",
-        tr("跨行与免入账费路径差额"),
-    )
-    k4.metric(
-        tr("敏感明文外泄数"),
-        str(total_pii_leaks),
-        tr("600 次运行与 5 组探针验证"),
-    )
-
-    syn_flat = pd.DataFrame([
+    case_by_id = {c["case_id"]: c for c in SYNTHETIC_ORDERS}
+    syn_preview = pd.DataFrame([
         {
-            "样本编号": c["case_id"],
+            "编号": c["case_id"],
             "场景类别": c["category"],
-            "子场景": c["subtype"],
-            "付款账户": c["payer"],
-            "时间": HOURS[c["booking_hour"]],
-            "付款总额CNY": c["budget_cny"],
-            "收款币种": c["currency"],
-            "付款银行": c["default_bank"],
+            "汇款人与金额": f"{c['payer']} · {int(c['budget_cny']):,} CNY",
             "收款方式": c["raw_data"]["method"],
             "收款行": c["raw_data"]["bank"] or "FPS",
-            "错误层级": c["error_layer"],
+            "初始填写情况（遇到了什么问题）": _SITUATION_MAP.get(c["subtype"], c["subtype"]),
         }
         for c in SYNTHETIC_ORDERS
     ])
 
-    dl1, dl2, _ = st.columns([1.3, 1.3, 2.4])
-    dl1.download_button(
-        tr("导出合成样本集 CSV"),
-        data=tr_df(syn_flat).to_csv(index=False).encode("utf-8-sig"),
-        file_name="remitguide_synthetic_200_cases.csv",
+    ctrl_done = bool(st.session_state.get("ctrl_executed", False))
+    rg_done = bool(st.session_state.get("rg_executed", False))
+    step_pause = 0.0 if os.getenv("REMITGUIDE_NO_AUTOSPAWN") == "1" else 0.30
+
+    all_rows = run_comparative_study()
+    df_all = pd.DataFrame(all_rows)
+    df_ctrl = df_all[df_all["模式代码"] == "baseline"].reset_index(drop=True)
+    df_rg = df_all[df_all["模式代码"] == "remitguide"].reset_index(drop=True)
+    cost_rows, _ = run_cost_transparency_study(hour_idx=3)
+    df_cost = pd.DataFrame(cost_rows)
+    df_priv = pd.DataFrame(run_privacy_audit_study())
+
+    col_ctrl_box, col_rg_box = st.columns(2)
+
+    with col_ctrl_box.container(border=True):
+        st.subheader(tr("对照组（传统银行）"))
+        run_ctrl = st.button(
+            tr("重新运行对照组" if ctrl_done else "运行对照组 (200 笔)"),
+            key="btn_run_ctrl",
+            type="secondary" if ctrl_done else "primary",
+            width="stretch",
+        )
+        if run_ctrl:
+            _animate_group_batches("正在运行对照组...", "对照组运行完成", step_pause)
+            st.session_state["ctrl_executed"] = True
+            ctrl_done = True
+
+        if ctrl_done:
+            ctrl_ok = int(df_ctrl["07:05有效到账"].sum())
+            ctrl_fail = len(df_ctrl) - ctrl_ok
+            ctrl_fee_lost = float(df_ctrl["退汇损耗手续费CNY"].sum())
+            m1, m2 = st.columns(2)
+            m1.metric(tr("07:05 成功到账"), f"{ctrl_ok} / 200 ({ctrl_ok / 2.0:.1f}%)")
+            m2.metric(tr("07:05 被拒并退回"), f"{ctrl_fail} / 200")
+            m3, m4 = st.columns(2)
+            m3.metric(tr("提交银行笔数"), f"{int(df_ctrl['提交清算次数'].sum())} / 200")
+            m4.metric(tr("退回白扣手续费"), f"{ctrl_fee_lost:,.2f} CNY")
+        else:
+            st.caption(tr("尚未运行对照组，点击上方按钮开始执行。"))
+
+    with col_rg_box.container(border=True):
+        st.subheader(tr("实验组（RemitGuide）"))
+        run_rg = st.button(
+            tr("重新运行实验组" if rg_done else "运行实验组 (200 笔)"),
+            key="btn_run_rg",
+            type="secondary" if rg_done else "primary",
+            width="stretch",
+        )
+        if run_rg:
+            _animate_group_batches("正在运行实验组...", "实验组运行完成", step_pause)
+            st.session_state["rg_executed"] = True
+            rg_done = True
+
+        if rg_done:
+            rg_ok = int(df_rg["07:05有效到账"].sum())
+            rg_fixed = int(df_rg["夜间纠错挽回"].sum())
+            rg_blocked = int(df_rg["前置安全拦截"].sum())
+            r1, r2 = st.columns(2)
+            r1.metric(tr("07:05 成功到账"), f"{rg_ok} / 200 ({rg_ok / 2.0:.1f}%)")
+            r2.metric(tr("夜间改对笔数"), f"{rg_fixed} / 200")
+            r3, r4 = st.columns(2)
+            r3.metric(tr("提交银行笔数"), f"{int(df_rg['提交清算次数'].sum())} / 200")
+            r4.metric(tr("夜间提前拦住（未扣款）"), f"{rg_blocked} / 200")
+        else:
+            st.caption(tr("尚未运行实验组，点击上方按钮开始执行。"))
+
+    if ctrl_done or rg_done:
+        rst_col, _ = st.columns([1.2, 3.8])
+        if rst_col.button(tr("清空重置实验"), key="btn_reset_exp", width="stretch"):
+            st.session_state["ctrl_executed"] = False
+            st.session_state["rg_executed"] = False
+            st.rerun()
+
+    if not ctrl_done and not rg_done:
+        st.info(tr("请点击上方按钮分别运行对照组和实验组，查看运行过程与每笔订单的具体结果。"))
+        st.subheader(tr("200 笔测试汇款单初始情况一览"))
+        st.dataframe(tr_df(syn_preview), width="stretch", hide_index=True)
+        return
+
+    paired_records = []
+    for idx in range(len(SYNTHETIC_ORDERS)):
+        b_row = df_ctrl.iloc[idx]
+        r_row = df_rg.iloc[idx]
+        c_meta = case_by_id[b_row["样本编号"]]
+        sit_txt = _SITUATION_MAP.get(c_meta["subtype"], c_meta["subtype"])
+        c_reason = _control_reason_text(c_meta, b_row)
+        e_reason = _exp_reason_text(c_meta, r_row)
+        if not b_row["07:05有效到账"] and r_row["07:05有效到账"]:
+            bkt = "对照组失败 -> 实验组改对成功 (68 笔)"
+        elif r_row["前置安全拦截"]:
+            bkt = "对照组被拒扣费 -> 实验组提前拦住免扣费 (26 笔)"
+        elif b_row["07:05有效到账"] and r_row["07:05有效到账"]:
+            bkt = "两组均正常到账 (96 笔)"
+        else:
+            bkt = "开窗后银行临时风控或退汇 (10 笔)"
+        paired_records.append({
+            "编号": b_row["样本编号"],
+            "场景类别": b_row["场景类别"],
+            "汇款人与金额": f"{b_row['付款人']} · {int(b_row['付款总额CNY']):,} CNY",
+            "初始填写情况（遇到了什么问题）": sit_txt,
+            "对照组状态": b_row["最终状态"],
+            "对照组结果与原因": c_reason,
+            "实验组状态": r_row["最终状态"],
+            "实验组结果与原因": e_reason,
+            "_bucket": bkt,
+        })
+    df_paired = pd.DataFrame(paired_records)
+
+    if not (ctrl_done and rg_done):
+        st.info(tr("请继续运行另一组，完成后自动生成两组对比图表与逐笔对照结果。"))
+        if ctrl_done:
+            st.subheader(tr("对照组逐笔运行结果 (200 笔)"))
+            only_ctrl = df_paired[["编号", "场景类别", "汇款人与金额", "初始填写情况（遇到了什么问题）", "对照组状态", "对照组结果与原因"]]
+            st.dataframe(tr_df(only_ctrl), width="stretch", hide_index=True)
+        else:
+            st.subheader(tr("实验组逐笔运行结果 (200 笔)"))
+            only_rg = df_paired[["编号", "场景类别", "汇款人与金额", "初始填写情况（遇到了什么问题）", "实验组状态", "实验组结果与原因"]]
+            st.dataframe(tr_df(only_rg), width="stretch", hide_index=True)
+        return
+
+    dl_c, dl_r, dl_p, _ = st.columns([1.2, 1.2, 1.4, 1.2])
+    export_cols = [
+        "样本编号", "场景类别", "子场景", "付款人", "报价银行", "收款方式",
+        "付款总额CNY", "总手续费CNY", "收款币种", "预计实收", "提交清算次数", "最终状态", "事件轨迹",
+    ]
+    dl_c.download_button(
+        tr("导出对照组结果 CSV"),
+        data=tr_df(df_ctrl[export_cols].rename(columns={"付款人": "付款账户"})).to_csv(index=False).encode("utf-8-sig"),
+        file_name="control_group_200.csv",
         mime="text/csv",
         width="stretch",
     )
-    export_cols = [
-        "样本编号", "场景类别", "子场景", "付款人", "错误层级", "实验组别",
-        "报价银行", "收款方式", "付款总额CNY", "总手续费CNY", "收款币种",
-        "预计实收", "初始预检状态", "夜间纠错挽回", "提交清算次数", "前置安全拦截",
-        "可避免清算拒付", "最终状态",
-    ]
-    dl2.download_button(
-        tr("导出对比实验结果 CSV"),
-        data=tr_df(df[export_cols].rename(columns={"付款人": "付款账户"})).to_csv(index=False).encode("utf-8-sig"),
-        file_name="remitguide_ablation_600_results.csv",
+    dl_r.download_button(
+        tr("导出实验组结果 CSV"),
+        data=tr_df(df_rg[export_cols].rename(columns={"付款人": "付款账户"})).to_csv(index=False).encode("utf-8-sig"),
+        file_name="experimental_group_200.csv",
+        mime="text/csv",
+        width="stretch",
+    )
+    dl_p.download_button(
+        tr("导出两组逐笔对照表 CSV"),
+        data=tr_df(df_paired.drop(columns=["_bucket"])).to_csv(index=False).encode("utf-8-sig"),
+        file_name="paired_comparison_200.csv",
         mime="text/csv",
         width="stretch",
     )
 
-    tab1, tab2, tab3, tab4 = st.tabs([
-        tr("三组消融对比"),
-        tr("成本透明与锁价分析"),
-        tr("8 类场景验证与单笔回放"),
-        tr("隐私安全审计与样本集"),
+    st.divider()
+    tab_detail, tab_chart, tab_cost = st.tabs([
+        tr("逐笔情况与成败原因 (200 笔)"),
+        tr("整体图表与 8 类场景汇总"),
+        tr("汇率比价与隐私检查"),
     ])
 
-    with tab1:
-        st.subheader(tr("三组消融对比：本地语法检查与跨行 Open API 预检的分层作用"))
-        st.caption(
-            tr(
-                "同一批 200 笔夜间汇款请求分别输入三组模型。仅前端校验无法识别未开户收款行、未登记转数快号码、同名档案不符及跨行额度冲突；"
-                "RemitGuide 通过银行接口在夜间引导修正，并将受限或待复核申请拦截在 07:00 清算窗口之外。"
-            )
+    with tab_detail:
+        filter_opts = (
+            "全部订单 (200 笔)",
+            "对照组失败 -> 实验组改对成功 (68 笔)",
+            "对照组被拒扣费 -> 实验组提前拦住免扣费 (26 笔)",
+            "两组均正常到账 (96 笔)",
+            "开窗后银行临时风控或退汇 (10 笔)",
         )
+        picked_filter = st.radio(
+            tr("按对比结果筛选"),
+            filter_opts,
+            horizontal=True,
+            format_func=_map_tr(filter_opts),
+            key=f"pair_filter_{eng_flag}",
+        )
+        shown_df = df_paired if picked_filter == "全部订单 (200 笔)" else df_paired[df_paired["_bucket"] == picked_filter]
+        st.dataframe(tr_df(shown_df.drop(columns=["_bucket"])), width="stretch", hide_index=True)
+
+        st.divider()
+        st.subheader(tr("单笔流程左右对照查看"))
+        avail_ids = list(shown_df["编号"])
+        id_label_map = {
+            row["编号"]: f"{row['编号']} | [{tr(row['场景类别'])}] {tr(row['初始填写情况（遇到了什么问题）'])} ({tr(row['汇款人与金额'])})"
+            for _, row in shown_df.iterrows()
+        }
+        default_idx = avail_ids.index("SYN-109") if "SYN-109" in avail_ids else 0
+        sel_id = st.selectbox(
+            tr("选择一笔订单查看两组详细时间线"),
+            avail_ids,
+            index=default_idx,
+            format_func=id_label_map.get,
+            key=f"pair_case_sel_{eng_flag}_{picked_filter}",
+        )
+        b_one = df_ctrl[df_ctrl["样本编号"] == sel_id].iloc[0]
+        r_one = df_rg[df_rg["样本编号"] == sel_id].iloc[0]
+        p_one = df_paired[df_paired["编号"] == sel_id].iloc[0]
+
+        d_left, d_right = st.columns(2)
+        with d_left.container(border=True):
+            st.markdown(f"**{tr('对照组（传统银行）')} · `{sel_id}`**")
+            st.write(f"**{tr('对照组结果与原因')}**：{tr(p_one['对照组结果与原因'])}")
+            st.caption(
+                f"{tr('付款银行')}：{tr(b_one['报价银行'])} ｜ {tr('总扣款')}：{b_one['付款总额CNY']:.2f} CNY ｜ "
+                f"{tr('手续费')}：{b_one['总手续费CNY']:.2f} CNY ｜ {tr('预计实收')}：{b_one['预计实收']:.2f} {b_one['收款币种']}"
+            )
+            st.caption(f"{tr('处理时间线')}：{tr(b_one['事件轨迹'])}")
+        with d_right.container(border=True):
+            st.markdown(f"**{tr('实验组（RemitGuide）')} · `{sel_id}`**")
+            st.write(f"**{tr('实验组结果与原因')}**：{tr(p_one['实验组结果与原因'])}")
+            st.caption(
+                f"{tr('付款银行')}：{tr(r_one['报价银行'])} ｜ {tr('总扣款')}：{r_one['付款总额CNY']:.2f} CNY ｜ "
+                f"{tr('手续费')}：{r_one['总手续费CNY']:.2f} CNY ｜ {tr('预计实收')}：{r_one['预计实收']:.2f} {r_one['收款币种']}"
+            )
+            st.caption(f"{tr('处理时间线')}：{tr(r_one['事件轨迹'])}")
+
+    with tab_chart:
+        g_ctrl_name = tr("对照组（传统银行）")
+        g_rg_name = tr("实验组（RemitGuide）")
+        two_groups = [g_ctrl_name, g_rg_name]
+
         c_left, c_right = st.columns(2)
         with c_left:
             col_grp = tr("实验组别")
             col_met = tr("评估指标")
             col_pct = tr("比例 (%)")
-            metric_long = pd.DataFrame([
-                {col_grp: tr(r["实验组别"]), col_met: tr("07:05 有效到账率 (%)"), col_pct: r["07:05有效到账率(%)"]}
-                for r in summary_records
-            ] + [
-                {col_grp: tr(r["实验组别"]), col_met: tr("可避免清算废单率 (%)"), col_pct: r["可避免清算拒付率(%)"]}
-                for r in summary_records
-            ] + [
-                {col_grp: tr(r["实验组别"]), col_met: tr("夜间前置纠错率 (%)"), col_pct: r["夜间纠错挽回率(%)"]}
-                for r in summary_records
+            rate_df = pd.DataFrame([
+                {col_grp: g_ctrl_name, col_met: tr("07:05 成功到账率 (%)"), col_pct: round(100.0 * float(df_ctrl["07:05有效到账"].mean()), 1)},
+                {col_grp: g_rg_name, col_met: tr("07:05 成功到账率 (%)"), col_pct: round(100.0 * float(df_rg["07:05有效到账"].mean()), 1)},
+                {col_grp: g_ctrl_name, col_met: tr("填错或受限盲交被拒率 (%)"), col_pct: round(100.0 * float(df_ctrl["可避免清算拒付"].mean()), 1)},
+                {col_grp: g_rg_name, col_met: tr("填错或受限盲交被拒率 (%)"), col_pct: round(100.0 * float(df_rg["可避免清算拒付"].mean()), 1)},
             ])
-            bar_ablation = (
-                alt.Chart(metric_long)
+            bar_two = (
+                alt.Chart(rate_df)
                 .mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4)
                 .encode(
-                    x=alt.X(f"{col_met}:N", title=None, axis=alt.Axis(labelAngle=0)),
-                    xOffset=alt.XOffset(f"{col_grp}:N", sort=group_order),
+                    x=alt.X(f"{col_met}:N", title=None, axis=alt.Axis(labelAngle=0, labelLimit=240)),
+                    xOffset=alt.XOffset(f"{col_grp}:N", sort=two_groups),
                     y=alt.Y(f"{col_pct}:Q", title=col_pct, scale=alt.Scale(domain=[0, 100])),
                     color=alt.Color(
                         f"{col_grp}:N",
-                        sort=group_order,
-                        scale=alt.Scale(domain=group_order, range=["#94a3b8", "#d97706", "#116757"]),
-                        legend=alt.Legend(orient="top", title=None),
+                        sort=two_groups,
+                        scale=alt.Scale(domain=two_groups, range=["#94a3b8", "#116757"]),
+                        legend=alt.Legend(orient="top", labelLimit=300, title=None),
                     ),
                     tooltip=[f"{col_grp}:N", f"{col_met}:N", alt.Tooltip(f"{col_pct}:Q", format=".1f")],
                 )
-                .properties(height=310, title=tr("核心指标对比 (%)"))
+                .properties(height=320, title=tr("两组核心指标对比 (%)"))
             )
-            st.altair_chart(bar_ablation, width="stretch")
+            st.altair_chart(bar_two, width="stretch")
 
         with c_right:
-            def _bucket(row):
+            def _outcome_tag(row):
                 if row["最终状态"] == "已到账":
-                    return tr("1. 07:05 成功入账")
+                    return tr("1. 成功到账")
                 if row["前置安全拦截"]:
-                    return tr("2. 夜间前置拦截 (0清算占用)")
+                    return tr("2. 夜间提前拦住（未扣手续费）")
                 if row["可避免清算拒付"]:
-                    return tr("3. 07:00 清算网可避免拒付")
-                return tr("4. 开窗执行刻风控或退汇")
+                    return tr("3. 填错盲交被拒并扣费退回")
+                return tr("4. 开窗后银行风控或退汇")
 
             col_bkt = tr("订单去向")
             col_cnt = tr("订单笔数")
-            df_dist = pd.DataFrame({
-                col_grp: df["实验组别"].map(tr),
-                col_bkt: df.apply(_bucket, axis=1),
-            })
-            dist_agg = df_dist.groupby([col_grp, col_bkt], as_index=False).size().rename(columns={"size": col_cnt})
-            bucket_order = [
-                tr("1. 07:05 成功入账"),
-                tr("2. 夜间前置拦截 (0清算占用)"),
-                tr("3. 07:00 清算网可避免拒付"),
-                tr("4. 开窗执行刻风控或退汇"),
+            df_two_sub = pd.concat([
+                df_ctrl.assign(_g=g_ctrl_name),
+                df_rg.assign(_g=g_rg_name),
+            ], ignore_index=True)
+            dist_df = pd.DataFrame({
+                col_grp: df_two_sub["_g"],
+                col_bkt: df_two_sub.apply(_outcome_tag, axis=1),
+            }).groupby([col_grp, col_bkt], as_index=False).size().rename(columns={"size": col_cnt})
+            bkt_order = [
+                tr("1. 成功到账"),
+                tr("2. 夜间提前拦住（未扣手续费）"),
+                tr("3. 填错盲交被拒并扣费退回"),
+                tr("4. 开窗后银行风控或退汇"),
             ]
-            stacked = (
-                alt.Chart(dist_agg)
-                .mark_bar(cornerRadius=3, height=42)
+            stacked_two = (
+                alt.Chart(dist_df)
+                .mark_bar(cornerRadius=3, height=44)
                 .encode(
-                    y=alt.Y(f"{col_grp}:N", sort=group_order, title=None),
+                    y=alt.Y(f"{col_grp}:N", sort=two_groups, title=None, axis=alt.Axis(labelLimit=210)),
                     x=alt.X(f"{col_cnt}:Q", title=tr("订单笔数 (N=200)")),
                     color=alt.Color(
                         f"{col_bkt}:N",
-                        sort=bucket_order,
-                        scale=alt.Scale(domain=bucket_order, range=["#16a34a", "#0284c7", "#dc2626", "#64748b"]),
-                        legend=alt.Legend(orient="top", title=None),
+                        sort=bkt_order,
+                        scale=alt.Scale(domain=bkt_order, range=["#16a34a", "#0284c7", "#dc2626", "#64748b"]),
+                        legend=alt.Legend(orient="top", columns=2, labelLimit=320, title=None),
                     ),
                     tooltip=[f"{col_grp}:N", f"{col_bkt}:N", f"{col_cnt}:Q"],
                 )
-                .properties(height=310, title=tr("200 笔汇款请求全流程去向分布"))
+                .properties(height=320, title=tr("200 笔订单最终处理结果对比"))
             )
-            st.altair_chart(stacked, width="stretch")
+            st.altair_chart(stacked_two, width="stretch")
 
-        st.dataframe(tr_df(df_sum), width="stretch", hide_index=True)
+        st.subheader(tr("8 类测试场景结果汇总"))
+        cat_order = ["成功支付", "收款资料", "服务限制", "报价更新", "隐私异常", "待确认", "退汇", "银行拒绝"]
+        scen_rows = []
+        for cat in cat_order:
+            sb = df_ctrl[df_ctrl["场景类别"] == cat]
+            sr = df_rg[df_rg["场景类别"] == cat]
+            scen_rows.append({
+                "场景类别": cat,
+                "总笔数": len(sr),
+                "对照组成功笔数": int(sb["07:05有效到账"].sum()),
+                "实验组成功笔数": int(sr["07:05有效到账"].sum()),
+                "实验组夜间改对": int(sr["夜间纠错挽回"].sum()),
+                "实验组提前拦住": int(sr["前置安全拦截"].sum()),
+            })
+        st.dataframe(tr_df(pd.DataFrame(scen_rows)), width="stretch", hide_index=True)
 
-    with tab2:
-        st.subheader(tr("跨行报价与收款路径总成本穿透分析"))
+    with tab_cost:
         sel_hour_label = st.selectbox(
             tr("选择夜间报价时点"),
             HOURS[:-1],
@@ -924,10 +1120,10 @@ def render_experiments_dashboard():
                 .encode(
                     x=alt.X(f"{c_amt}:O", title=c_amt, axis=alt.Axis(labelAngle=0)),
                     y=alt.Y(f"{c_bps}:Q", title=c_bps),
-                    color=alt.Color(f"{c_cmb}:N", legend=alt.Legend(orient="top", title=None)),
+                    color=alt.Color(f"{c_cmb}:N", legend=alt.Legend(orient="top", columns=2, labelLimit=300, title=None)),
                     tooltip=[f"{c_amt}:Q", f"{c_cmb}:N", f"{c_bps}:Q"],
                 )
-                .properties(height=310, title=f"{sel_hour_label} · {tr('各金额档位全链路综合成本率对比 (100 bps = 1%)')}")
+                .properties(height=320, title=f"{sel_hour_label} · {tr('不同汇款金额与收款方式的总成本率对比 (100 bps = 1%)')}")
             )
             st.altair_chart(line_cost, width="stretch")
 
@@ -948,84 +1144,40 @@ def render_experiments_dashboard():
                 alt.Chart(vol_long)
                 .mark_bar(cornerRadiusTopRight=4, cornerRadiusBottomRight=4)
                 .encode(
-                    y=alt.Y(f"{c_tier}:N", title=None),
+                    y=alt.Y(f"{c_tier}:N", title=None, axis=alt.Axis(labelLimit=200)),
                     x=alt.X(f"{c_rng}:Q", title=c_rng),
                     color=alt.Color(
                         f"{c_mode}:N",
                         scale=alt.Scale(domain=[m_unlock, m_lock], range=["#d97706", "#116757"]),
-                        legend=alt.Legend(orient="top", title=None),
+                        legend=alt.Legend(orient="top", labelLimit=300, title=None),
                     ),
                     tooltip=[f"{c_tier}:N", f"{c_mode}:N", f"{c_rng}:Q"],
                 )
-                .properties(height=310, title=tr("预约锁价对 23:00–07:00 隔夜汇率波动的消除效果"))
+                .properties(height=320, title=tr("预约锁价前后 23:00–07:00 到账金额波动对比"))
             )
             st.altair_chart(vol_chart, width="stretch")
 
-        st.markdown(f"**{tr('5,000 CNY 汇款全组合穿透比价表')}**")
+        st.markdown(f"**{tr('5,000 CNY 不同银行与收款方式比价表')}**")
         st.dataframe(
-            tr_df(df_c_dyn[df_c_dyn["汇款总额CNY"] == 5000].sort_values("预计实收HKD", ascending=False)),
+            tr_df(
+                df_c_dyn[df_c_dyn["汇款总额CNY"] == 5000]
+                .sort_values("预计实收HKD", ascending=False)
+                .rename(columns={"全链路综合成本率(bps)": "综合成本率(bps)"})
+            ),
             width="stretch",
             hide_index=True,
         )
-
-    with tab3:
-        st.subheader(tr("提案第 4.2.1 与 5.4 节：8 类业务与异常场景验证矩阵"))
-        cat_order = ["成功支付", "收款资料", "服务限制", "报价更新", "隐私异常", "待确认", "退汇", "银行拒绝"]
-        matrix_rows = []
-        for cat in cat_order:
-            sub_b = df[(df["场景类别"] == cat) & (df["模式代码"] == "baseline")]
-            sub_c = df[(df["场景类别"] == cat) & (df["模式代码"] == "client_only")]
-            sub_r = df[(df["场景类别"] == cat) & (df["模式代码"] == "remitguide")]
-            cnt = len(sub_r)
-            matrix_rows.append({
-                "场景类别": cat,
-                "测试案例数": cnt,
-                "对照组到账笔数": int(sub_b["07:05有效到账"].sum()),
-                "仅前端校验到账笔数": int(sub_c["07:05有效到账"].sum()),
-                "RemitGuide到账笔数": int(sub_r["07:05有效到账"].sum()),
-                "对照组提交清算笔数": int(sub_b["提交清算次数"].sum()),
-                "RemitGuide提交清算笔数": int(sub_r["提交清算次数"].sum()),
-                "RemitGuide前置安全拦截": int(sub_r["前置安全拦截"].sum()),
-                "隐私与状态断言通过率": f"{100.0 * float(sub_r['隐私零泄露通过'].mean()):.0f}%",
-            })
-        st.dataframe(tr_df(pd.DataFrame(matrix_rows)), width="stretch", hide_index=True)
-
         st.divider()
-        st.markdown(f"#### {tr('单笔样本三组处理流程对照')}")
-        case_ids = [c["case_id"] for c in SYNTHETIC_ORDERS]
-        case_label_map = {
-            c["case_id"]: f"{c['case_id']} | [{tr(c['category'])}] {tr(c['subtype'])} ({tr(c['payer'])}, {c['budget_cny']} {c['currency']})"
-            for c in SYNTHETIC_ORDERS
-        }
-        picked_id = st.selectbox(
-            tr("选择合成样本查看三组状态流转"),
-            case_ids,
-            index=108,
-            format_func=case_label_map.get,
-            key=f"exp_case_picker_{int(bool(st.session_state.get('english', False)))}",
+        st.subheader(tr("隐私保护检查（验证接口与数据库不泄露敏感信息）"))
+        st.dataframe(
+            tr_df(
+                df_priv.rename(
+                    columns={"探针编号": "检查编号", "审计场景": "检查场景", "合规防御机制": "保护方式"}
+                )
+            ),
+            width="stretch",
+            hide_index=True,
         )
-        sub_case = df[df["样本编号"] == picked_id][[
-            "实验组别", "报价银行", "付款总额CNY", "总手续费CNY", "预计实收",
-            "初始预检状态", "夜间纠错挽回", "提交清算次数", "最终状态", "事件轨迹",
-        ]]
-        st.dataframe(tr_df(sub_case), width="stretch", hide_index=True)
-
-    with tab4:
-        st.subheader(tr("最小必要数据暴露与反枚举安全审计"))
-        st.caption(tr("验证接口返回报文与本地数据库订单记录均不包含完整身份证号、银行账号及详细门牌地址。"))
-        st.dataframe(tr_df(df_priv), width="stretch", hide_index=True)
-        st.divider()
-        st.subheader(f"{tr('合成实验样本集全览')} ({tr('共 200 笔')})")
-        cat_raw_opts = list(syn_flat["场景类别"].unique())
-        cat_filter = st.multiselect(
-            tr("按场景类别筛选"),
-            options=cat_raw_opts,
-            default=[],
-            format_func={x: tr(x) for x in cat_raw_opts}.get,
-            key=f"syn_cat_filter_{int(bool(st.session_state.get('english', False)))}",
-        )
-        view_df = syn_flat[syn_flat["场景类别"].isin(cat_filter)] if cat_filter else syn_flat
-        st.dataframe(tr_df(view_df), width="stretch", hide_index=True)
 
 
 def _fx_dialog_body(o):
