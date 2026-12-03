@@ -145,7 +145,7 @@ def verify_recipient(data, q):
     recipient = next((r for r in RECIPIENTS if r[key] == data["number"]), None)
     if mobile and recipient is None:
         return check(data, q, "手机号未登记"), None
-    if not mobile and recipient and recipient["name"] == "CHENDAIWEN" and data["bank"] == "中大银行":
+    if recipient and recipient["name"] == "CHENDAIWEN" and data.get("bank") == "中大银行":
         return ("待修正", "未能查到收款账户"), None
     if recipient is None:
         return check(data, q, "收款资料无法核实"), None
@@ -465,7 +465,7 @@ def _best_bank_quote(hour, budget, currency, receiving_bank):
 
 @st.cache_data(show_spinner=False)
 def run_comparative_study():
-    """基于 synthetic_data.py 的 200 笔合成样本，运行三组消融对比实验。"""
+    """基于 synthetic_data.py 的 200 笔合成样本，运行对照组与实验组对比实验。"""
     rows = []
     group_defs = (
         ("传统对照组（无预检直连）", "baseline"),
@@ -510,7 +510,6 @@ def run_comparative_study():
                 opt_recv = use_data["bank"]
                 if (
                     case["error_layer"] == "无"
-                    and use_data["method"] == "银行账户"
                     and use_data["holder"] in ("张三", "Kevin James")
                 ):
                     opt_recv = "中大银行"
@@ -602,13 +601,14 @@ def run_comparative_study():
 
 @st.cache_data(show_spinner=False)
 def run_cost_transparency_study(hour_idx: int = 3):
-    """计算 7 档汇款金额 × 3 家报价银行 × 3 种收款路径的全链路综合费率与净实收差异。"""
+    """计算 7 档汇款金额 × 3 家报价银行 × 各收款行（银行账户与 FPS 均按收款行收费）的综合成本率与实收差异。"""
     ref_cost = D(REFERENCE[hour_idx])  # 官方无加点基准（CNY / 100 HKD）
     records = []
     routes = (
-        ("香港银行账户 (+5 CNY入账费)", "银行账户", "香港银行"),
-        ("中大银行账户 (0入账费)", "银行账户", "中大银行"),
-        ("香港手机号 FPS (0入账费)", "香港手机号", ""),
+        ("银行账户 · 中大银行 (0收款费)", "银行账户", "中大银行"),
+        ("香港手机号 FPS · 中大银行 (0收款费)", "香港手机号", "中大银行"),
+        ("银行账户 · 香港银行 (+5 CNY收款费)", "银行账户", "香港银行"),
+        ("香港手机号 FPS · 香港银行 (+5 CNY收款费)", "香港手机号", "香港银行"),
     )
     for amt in COST_BENCHMARK_AMOUNTS:
         mid_hkd = D(amt) * D("100") / ref_cost
@@ -618,11 +618,12 @@ def run_cost_transparency_study(hour_idx: int = 3):
                 net_hkd = D(q["net"])
                 implicit_loss_hkd = max(D("0"), mid_hkd - net_hkd)
                 all_in_bps = float((implicit_loss_hkd / mid_hkd) * D("10000"))
+                fee_tag = "0收款费" if recv_bank == "中大银行" else "+5收款费"
                 records.append({
                     "汇款总额CNY": int(amt),
                     "报价银行": bank_name,
                     "收款路径": route_label,
-                    "组合方案": f"{bank_name} · {route_label.split(' ')[0]}",
+                    "组合方案": f"{bank_name} · {recv_bank} ({fee_tag})",
                     "总手续费CNY": float(q["fee"]),
                     "执行牌价(CNY/100HKD)": float(q["cost_per_100"]),
                     "预计实收HKD": float(net_hkd),
@@ -634,7 +635,7 @@ def run_cost_transparency_study(hour_idx: int = 3):
     volatility_rows = []
     for amt in (1000, 5000, 15000):
         for bank_name in BANKS:
-            nets = [float(quote(bank_name, h, amt, "HKD", "")["net"]) for h in range(len(HOURS))]
+            nets = [float(quote(bank_name, h, amt, "HKD", "中大银行")["net"]) for h in range(len(HOURS))]
             spread_range = round(max(nets) - min(nets), 2)
             volatility_rows.append({
                 "汇款金额CNY": f"{amt:,} CNY",
@@ -765,7 +766,7 @@ def render_experiments_dashboard():
     st.markdown(
         f'<div class="route"><strong>{tr("对照组（传统银行）")}</strong>'
         f'<span> vs. </span><strong>{tr("实验组（RemitGuide）")}</strong>'
-        f'<small>{tr("同一批 200 笔测试汇款单，分别在传统银行与 RemitGuide 中运行并对比结果")}</small></div>',
+        f'<small>{tr("200 笔测试样本 · 左右分组独立运行")}</small></div>',
         unsafe_allow_html=True,
     )
 
@@ -776,8 +777,8 @@ def render_experiments_dashboard():
             "场景类别": c["category"],
             "汇款人与金额": f"{c['payer']} · {int(c['budget_cny']):,} CNY",
             "收款方式": c["raw_data"]["method"],
-            "收款行": c["raw_data"]["bank"] or "FPS",
-            "初始填写情况（遇到了什么问题）": _SITUATION_MAP.get(c["subtype"], c["subtype"]),
+            "收款行": c["raw_data"]["bank"],
+            "初始问题": _SITUATION_MAP.get(c["subtype"], c["subtype"]),
         }
         for c in SYNTHETIC_ORDERS
     ])
@@ -790,8 +791,6 @@ def render_experiments_dashboard():
     df_all = pd.DataFrame(all_rows)
     df_ctrl = df_all[df_all["模式代码"] == "baseline"].reset_index(drop=True)
     df_rg = df_all[df_all["模式代码"] == "remitguide"].reset_index(drop=True)
-    cost_rows, _ = run_cost_transparency_study(hour_idx=3)
-    df_cost = pd.DataFrame(cost_rows)
     df_priv = pd.DataFrame(run_privacy_audit_study())
 
     col_ctrl_box, col_rg_box = st.columns(2)
@@ -857,7 +856,7 @@ def render_experiments_dashboard():
 
     if not ctrl_done and not rg_done:
         st.info(tr("请点击上方按钮分别运行对照组和实验组，查看运行过程与每笔订单的具体结果。"))
-        st.subheader(tr("200 笔测试汇款单初始情况一览"))
+        st.subheader(tr("样本列表 (200 笔)"))
         st.dataframe(tr_df(syn_preview), width="stretch", hide_index=True)
         return
 
@@ -870,22 +869,22 @@ def render_experiments_dashboard():
         c_reason = _control_reason_text(c_meta, b_row)
         e_reason = _exp_reason_text(c_meta, r_row)
         if not b_row["07:05有效到账"] and r_row["07:05有效到账"]:
-            bkt = "对照组失败 -> 实验组改对成功 (68 笔)"
+            bkt = "实验组改对成功 (68)"
         elif r_row["前置安全拦截"]:
-            bkt = "对照组被拒扣费 -> 实验组提前拦住免扣费 (26 笔)"
+            bkt = "实验组提前拦住免扣费 (26)"
         elif b_row["07:05有效到账"] and r_row["07:05有效到账"]:
-            bkt = "两组均正常到账 (96 笔)"
+            bkt = "两组均到账 (96)"
         else:
-            bkt = "开窗后银行临时风控或退汇 (10 笔)"
+            bkt = "开窗后风控或退汇 (10)"
         paired_records.append({
             "编号": b_row["样本编号"],
             "场景类别": b_row["场景类别"],
             "汇款人与金额": f"{b_row['付款人']} · {int(b_row['付款总额CNY']):,} CNY",
-            "初始填写情况（遇到了什么问题）": sit_txt,
+            "初始问题": sit_txt,
             "对照组状态": b_row["最终状态"],
-            "对照组结果与原因": c_reason,
+            "对照组原因": c_reason,
             "实验组状态": r_row["最终状态"],
-            "实验组结果与原因": e_reason,
+            "实验组原因": e_reason,
             "_bucket": bkt,
         })
     df_paired = pd.DataFrame(paired_records)
@@ -893,12 +892,12 @@ def render_experiments_dashboard():
     if not (ctrl_done and rg_done):
         st.info(tr("请继续运行另一组，完成后自动生成两组对比图表与逐笔对照结果。"))
         if ctrl_done:
-            st.subheader(tr("对照组逐笔运行结果 (200 笔)"))
-            only_ctrl = df_paired[["编号", "场景类别", "汇款人与金额", "初始填写情况（遇到了什么问题）", "对照组状态", "对照组结果与原因"]]
+            st.subheader(tr("对照组明细 (200 笔)"))
+            only_ctrl = df_paired[["编号", "场景类别", "汇款人与金额", "初始问题", "对照组状态", "对照组原因"]]
             st.dataframe(tr_df(only_ctrl), width="stretch", hide_index=True)
         else:
-            st.subheader(tr("实验组逐笔运行结果 (200 笔)"))
-            only_rg = df_paired[["编号", "场景类别", "汇款人与金额", "初始填写情况（遇到了什么问题）", "实验组状态", "实验组结果与原因"]]
+            st.subheader(tr("实验组明细 (200 笔)"))
+            only_rg = df_paired[["编号", "场景类别", "汇款人与金额", "初始问题", "实验组状态", "实验组原因"]]
             st.dataframe(tr_df(only_rg), width="stretch", hide_index=True)
         return
 
@@ -931,39 +930,39 @@ def render_experiments_dashboard():
 
     st.divider()
     tab_detail, tab_chart, tab_cost = st.tabs([
-        tr("逐笔情况与成败原因 (200 笔)"),
-        tr("整体图表与 8 类场景汇总"),
-        tr("汇率比价与隐私检查"),
+        tr("逐笔明细"),
+        tr("统计图表"),
+        tr("费率与隐私"),
     ])
 
     with tab_detail:
         filter_opts = (
-            "全部订单 (200 笔)",
-            "对照组失败 -> 实验组改对成功 (68 笔)",
-            "对照组被拒扣费 -> 实验组提前拦住免扣费 (26 笔)",
-            "两组均正常到账 (96 笔)",
-            "开窗后银行临时风控或退汇 (10 笔)",
+            "全部 (200)",
+            "实验组改对成功 (68)",
+            "实验组提前拦住免扣费 (26)",
+            "两组均到账 (96)",
+            "开窗后风控或退汇 (10)",
         )
         picked_filter = st.radio(
-            tr("按对比结果筛选"),
+            tr("结果筛选"),
             filter_opts,
             horizontal=True,
             format_func=_map_tr(filter_opts),
             key=f"pair_filter_{eng_flag}",
         )
-        shown_df = df_paired if picked_filter == "全部订单 (200 笔)" else df_paired[df_paired["_bucket"] == picked_filter]
+        shown_df = df_paired if picked_filter == "全部 (200)" else df_paired[df_paired["_bucket"] == picked_filter]
         st.dataframe(tr_df(shown_df.drop(columns=["_bucket"])), width="stretch", hide_index=True)
 
         st.divider()
-        st.subheader(tr("单笔流程左右对照查看"))
+        st.subheader(tr("单笔对照"))
         avail_ids = list(shown_df["编号"])
         id_label_map = {
-            row["编号"]: f"{row['编号']} | [{tr(row['场景类别'])}] {tr(row['初始填写情况（遇到了什么问题）'])} ({tr(row['汇款人与金额'])})"
+            row["编号"]: f"{row['编号']} | [{tr(row['场景类别'])}] {tr(row['初始问题'])} ({tr(row['汇款人与金额'])})"
             for _, row in shown_df.iterrows()
         }
         default_idx = avail_ids.index("SYN-109") if "SYN-109" in avail_ids else 0
         sel_id = st.selectbox(
-            tr("选择一笔订单查看两组详细时间线"),
+            tr("选择订单"),
             avail_ids,
             index=default_idx,
             format_func=id_label_map.get,
@@ -976,7 +975,7 @@ def render_experiments_dashboard():
         d_left, d_right = st.columns(2)
         with d_left.container(border=True):
             st.markdown(f"**{tr('对照组（传统银行）')} · `{sel_id}`**")
-            st.write(f"**{tr('对照组结果与原因')}**：{tr(p_one['对照组结果与原因'])}")
+            st.write(f"**{tr('对照组原因')}**：{tr(p_one['对照组原因'])}")
             st.caption(
                 f"{tr('付款银行')}：{tr(b_one['报价银行'])} ｜ {tr('总扣款')}：{b_one['付款总额CNY']:.2f} CNY ｜ "
                 f"{tr('手续费')}：{b_one['总手续费CNY']:.2f} CNY ｜ {tr('预计实收')}：{b_one['预计实收']:.2f} {b_one['收款币种']}"
@@ -984,7 +983,7 @@ def render_experiments_dashboard():
             st.caption(f"{tr('处理时间线')}：{tr(b_one['事件轨迹'])}")
         with d_right.container(border=True):
             st.markdown(f"**{tr('实验组（RemitGuide）')} · `{sel_id}`**")
-            st.write(f"**{tr('实验组结果与原因')}**：{tr(p_one['实验组结果与原因'])}")
+            st.write(f"**{tr('实验组原因')}**：{tr(p_one['实验组原因'])}")
             st.caption(
                 f"{tr('付款银行')}：{tr(r_one['报价银行'])} ｜ {tr('总扣款')}：{r_one['付款总额CNY']:.2f} CNY ｜ "
                 f"{tr('手续费')}：{r_one['总手续费CNY']:.2f} CNY ｜ {tr('预计实收')}：{r_one['预计实收']:.2f} {r_one['收款币种']}"
@@ -996,45 +995,53 @@ def render_experiments_dashboard():
         g_rg_name = tr("实验组（RemitGuide）")
         two_groups = [g_ctrl_name, g_rg_name]
 
-        c_left, c_right = st.columns(2)
-        with c_left:
-            col_grp = tr("实验组别")
-            col_met = tr("评估指标")
-            col_pct = tr("比例 (%)")
+        col_grp = tr("实验组别")
+        col_met = tr("评估指标")
+        col_pct = tr("比例 (%)")
+
+        with st.container(border=True):
+            st.markdown(f"**{tr('核心指标对比 (%)')}**")
             rate_df = pd.DataFrame([
                 {col_grp: g_ctrl_name, col_met: tr("07:05 成功到账率 (%)"), col_pct: round(100.0 * float(df_ctrl["07:05有效到账"].mean()), 1)},
                 {col_grp: g_rg_name, col_met: tr("07:05 成功到账率 (%)"), col_pct: round(100.0 * float(df_rg["07:05有效到账"].mean()), 1)},
-                {col_grp: g_ctrl_name, col_met: tr("填错或受限盲交被拒率 (%)"), col_pct: round(100.0 * float(df_ctrl["可避免清算拒付"].mean()), 1)},
-                {col_grp: g_rg_name, col_met: tr("填错或受限盲交被拒率 (%)"), col_pct: round(100.0 * float(df_rg["可避免清算拒付"].mean()), 1)},
+                {col_grp: g_ctrl_name, col_met: tr("盲交被拒率 (%)"), col_pct: round(100.0 * float(df_ctrl["可避免清算拒付"].mean()), 1)},
+                {col_grp: g_rg_name, col_met: tr("盲交被拒率 (%)"), col_pct: round(100.0 * float(df_rg["可避免清算拒付"].mean()), 1)},
             ])
-            bar_two = (
-                alt.Chart(rate_df)
-                .mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4)
-                .encode(
-                    x=alt.X(f"{col_met}:N", title=None, axis=alt.Axis(labelAngle=0, labelLimit=240)),
-                    xOffset=alt.XOffset(f"{col_grp}:N", sort=two_groups),
-                    y=alt.Y(f"{col_pct}:Q", title=col_pct, scale=alt.Scale(domain=[0, 100])),
-                    color=alt.Color(
-                        f"{col_grp}:N",
-                        sort=two_groups,
-                        scale=alt.Scale(domain=two_groups, range=["#94a3b8", "#116757"]),
-                        legend=alt.Legend(orient="top", labelLimit=300, title=None),
-                    ),
-                    tooltip=[f"{col_grp}:N", f"{col_met}:N", alt.Tooltip(f"{col_pct}:Q", format=".1f")],
-                )
-                .properties(height=320, title=tr("两组核心指标对比 (%)"))
+            rate_df["_label"] = rate_df[col_pct].map(lambda v: f"{v:.1f}%")
+            base_bar = alt.Chart(rate_df).encode(
+                x=alt.X(f"{col_met}:N", title=None, axis=alt.Axis(labelAngle=0, labelLimit=360, labelPadding=8)),
+                xOffset=alt.XOffset(f"{col_grp}:N", sort=two_groups),
+                y=alt.Y(f"{col_pct}:Q", title=col_pct, scale=alt.Scale(domain=[0, 108])),
+            )
+            bars = base_bar.mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4).encode(
+                color=alt.Color(
+                    f"{col_grp}:N",
+                    sort=two_groups,
+                    scale=alt.Scale(domain=two_groups, range=["#94a3b8", "#116757"]),
+                    legend=alt.Legend(orient="top", direction="horizontal", labelLimit=360, title=None),
+                ),
+                tooltip=[f"{col_grp}:N", f"{col_met}:N", alt.Tooltip(f"{col_pct}:Q", format=".1f")],
+            )
+            labels = base_bar.mark_text(dy=-10, fontSize=12, fontWeight="bold", color="#1e293b").encode(
+                text="_label:N"
+            )
+            bar_two = (bars + labels).properties(
+                height=260,
+                padding={"left": 14, "right": 28, "top": 12, "bottom": 10},
             )
             st.altair_chart(bar_two, width="stretch")
 
-        with c_right:
+        with st.container(border=True):
+            st.markdown(f"**{tr('订单结果分布 (200 笔)')}**")
+
             def _outcome_tag(row):
                 if row["最终状态"] == "已到账":
                     return tr("1. 成功到账")
                 if row["前置安全拦截"]:
-                    return tr("2. 夜间提前拦住（未扣手续费）")
+                    return tr("2. 夜间拦住免扣费")
                 if row["可避免清算拒付"]:
-                    return tr("3. 填错盲交被拒并扣费退回")
-                return tr("4. 开窗后银行风控或退汇")
+                    return tr("3. 盲交被拒扣费")
+                return tr("4. 开窗风控/退汇")
 
             col_bkt = tr("订单去向")
             col_cnt = tr("订单笔数")
@@ -1048,29 +1055,32 @@ def render_experiments_dashboard():
             }).groupby([col_grp, col_bkt], as_index=False).size().rename(columns={"size": col_cnt})
             bkt_order = [
                 tr("1. 成功到账"),
-                tr("2. 夜间提前拦住（未扣手续费）"),
-                tr("3. 填错盲交被拒并扣费退回"),
-                tr("4. 开窗后银行风控或退汇"),
+                tr("2. 夜间拦住免扣费"),
+                tr("3. 盲交被拒扣费"),
+                tr("4. 开窗风控/退汇"),
             ]
             stacked_two = (
                 alt.Chart(dist_df)
-                .mark_bar(cornerRadius=3, height=44)
+                .mark_bar(cornerRadius=3, height=38)
                 .encode(
-                    y=alt.Y(f"{col_grp}:N", sort=two_groups, title=None, axis=alt.Axis(labelLimit=210)),
-                    x=alt.X(f"{col_cnt}:Q", title=tr("订单笔数 (N=200)")),
+                    y=alt.Y(f"{col_grp}:N", sort=two_groups, title=None, axis=alt.Axis(labelLimit=260, labelPadding=8)),
+                    x=alt.X(f"{col_cnt}:Q", title=tr("订单笔数"), scale=alt.Scale(domain=[0, 200])),
                     color=alt.Color(
                         f"{col_bkt}:N",
                         sort=bkt_order,
                         scale=alt.Scale(domain=bkt_order, range=["#16a34a", "#0284c7", "#dc2626", "#64748b"]),
-                        legend=alt.Legend(orient="top", columns=2, labelLimit=320, title=None),
+                        legend=alt.Legend(orient="top", direction="horizontal", columns=4, labelLimit=260, title=None),
                     ),
                     tooltip=[f"{col_grp}:N", f"{col_bkt}:N", f"{col_cnt}:Q"],
                 )
-                .properties(height=320, title=tr("200 笔订单最终处理结果对比"))
+                .properties(
+                    height=195,
+                    padding={"left": 14, "right": 28, "top": 12, "bottom": 10},
+                )
             )
             st.altair_chart(stacked_two, width="stretch")
 
-        st.subheader(tr("8 类测试场景结果汇总"))
+        st.subheader(tr("场景汇总"))
         cat_order = ["成功支付", "收款资料", "服务限制", "报价更新", "隐私异常", "待确认", "退汇", "银行拒绝"]
         scen_rows = []
         for cat in cat_order:
@@ -1088,7 +1098,7 @@ def render_experiments_dashboard():
 
     with tab_cost:
         sel_hour_label = st.selectbox(
-            tr("选择夜间报价时点"),
+            tr("报价时点"),
             HOURS[:-1],
             index=3,
             key="exp_cost_hour",
@@ -1097,15 +1107,20 @@ def render_experiments_dashboard():
         c_rows_dyn, v_rows_dyn = run_cost_transparency_study(hour_idx=h_idx)
         df_c_dyn = pd.DataFrame(c_rows_dyn)
 
-        col_c1, col_c2 = st.columns(2)
-        with col_c1:
+        with st.container(border=True):
+            st.markdown(f"**{sel_hour_label} · {tr('总成本率对比 (bps)')}**")
+            st.caption("100 bps = 1%")
             focus_combos = [
-                "明港银行 · 香港手机号",
-                "海湾银行 · 中大银行账户",
-                "海湾银行 · 香港银行账户",
-                "远洋银行 · 香港银行账户",
+                "明港银行 · 中大银行 (0收款费)",
+                "明港银行 · 香港银行 (+5收款费)",
+                "海湾银行 · 中大银行 (0收款费)",
+                "远洋银行 · 香港银行 (+5收款费)",
             ]
-            df_line_raw = df_c_dyn[df_c_dyn["组合方案"].isin(focus_combos)].copy()
+            df_line_raw = (
+                df_c_dyn[df_c_dyn["组合方案"].isin(focus_combos)]
+                .drop_duplicates(subset=["汇款总额CNY", "组合方案"])
+                .copy()
+            )
             c_amt = tr("汇款总额 (CNY)")
             c_bps = tr("综合成本率 (bps)")
             c_cmb = tr("组合方案")
@@ -1118,16 +1133,23 @@ def render_experiments_dashboard():
                 alt.Chart(df_line_plot)
                 .mark_line(point=True, strokeWidth=2.5)
                 .encode(
-                    x=alt.X(f"{c_amt}:O", title=c_amt, axis=alt.Axis(labelAngle=0)),
+                    x=alt.X(f"{c_amt}:O", title=c_amt, axis=alt.Axis(labelAngle=0, labelPadding=6)),
                     y=alt.Y(f"{c_bps}:Q", title=c_bps),
-                    color=alt.Color(f"{c_cmb}:N", legend=alt.Legend(orient="top", columns=2, labelLimit=300, title=None)),
+                    color=alt.Color(
+                        f"{c_cmb}:N",
+                        legend=alt.Legend(orient="top", direction="horizontal", columns=2, labelLimit=380, title=None),
+                    ),
                     tooltip=[f"{c_amt}:Q", f"{c_cmb}:N", f"{c_bps}:Q"],
                 )
-                .properties(height=320, title=f"{sel_hour_label} · {tr('不同汇款金额与收款方式的总成本率对比 (100 bps = 1%)')}")
+                .properties(
+                    height=275,
+                    padding={"left": 14, "right": 28, "top": 12, "bottom": 10},
+                )
             )
             st.altair_chart(line_cost, width="stretch")
 
-        with col_c2:
+        with st.container(border=True):
+            st.markdown(f"**{tr('锁价前后隔夜波动 (HKD)')}**")
             c_tier = tr("档位与银行")
             c_mode = tr("模式")
             c_rng = tr("预计到账极差 (HKD)")
@@ -1144,20 +1166,25 @@ def render_experiments_dashboard():
                 alt.Chart(vol_long)
                 .mark_bar(cornerRadiusTopRight=4, cornerRadiusBottomRight=4)
                 .encode(
-                    y=alt.Y(f"{c_tier}:N", title=None, axis=alt.Axis(labelLimit=200)),
+                    y=alt.Y(f"{c_tier}:N", title=None, axis=alt.Axis(labelLimit=260, labelPadding=8)),
+                    yOffset=alt.YOffset(f"{c_mode}:N", sort=[m_unlock, m_lock]),
                     x=alt.X(f"{c_rng}:Q", title=c_rng),
                     color=alt.Color(
                         f"{c_mode}:N",
+                        sort=[m_unlock, m_lock],
                         scale=alt.Scale(domain=[m_unlock, m_lock], range=["#d97706", "#116757"]),
-                        legend=alt.Legend(orient="top", labelLimit=300, title=None),
+                        legend=alt.Legend(orient="top", direction="horizontal", labelLimit=360, title=None),
                     ),
                     tooltip=[f"{c_tier}:N", f"{c_mode}:N", f"{c_rng}:Q"],
                 )
-                .properties(height=320, title=tr("预约锁价前后 23:00–07:00 到账金额波动对比"))
+                .properties(
+                    height=330,
+                    padding={"left": 14, "right": 28, "top": 12, "bottom": 10},
+                )
             )
             st.altair_chart(vol_chart, width="stretch")
 
-        st.markdown(f"**{tr('5,000 CNY 不同银行与收款方式比价表')}**")
+        st.subheader(tr("5,000 CNY 比价明细"))
         st.dataframe(
             tr_df(
                 df_c_dyn[df_c_dyn["汇款总额CNY"] == 5000]
@@ -1168,7 +1195,7 @@ def render_experiments_dashboard():
             hide_index=True,
         )
         st.divider()
-        st.subheader(tr("隐私保护检查（验证接口与数据库不泄露敏感信息）"))
+        st.subheader(tr("隐私检查"))
         st.dataframe(
             tr_df(
                 df_priv.rename(
@@ -1322,10 +1349,6 @@ def _render_api_gate_status(owner: str, req_record: dict | None, key_prefix: str
         st.error(f"[{rid}] {tr('银行端已拒绝该请求，请重新发起并同意授权。')}")
 
 
-def _map_tr(items):
-    return {x: tr(x) for x in items}.get
-
-
 def standard_bank_payment(owner, stamp, minutes, step):
     """标准商业银行个人网银汇款界面（无多银行比价、无实时预检与锁价功能）。"""
     eng_flag = int(bool(st.session_state.get("english", False)))
@@ -1371,16 +1394,12 @@ def standard_bank_payment(owner, stamp, minutes, step):
             key=f"base_method_{eng_flag}",
         )
         st.session_state["base_selected_method"] = method
-        recipient_bank = (
-            st.selectbox(
-                tr("香港收款银行"),
-                list(RECEIVING_FEES),
-                index=list(RECEIVING_FEES).index(profile["bank"]),
-                format_func=_map_tr(RECEIVING_FEES),
-                key=f"base_rb_{holder}_{eng_flag}",
-            )
-            if method == "银行账户"
-            else ""
+        recipient_bank = st.selectbox(
+            tr("香港收款银行"),
+            list(RECEIVING_FEES),
+            index=list(RECEIVING_FEES).index(profile["bank"]),
+            format_func=_map_tr(RECEIVING_FEES),
+            key=f"base_rb_{holder}_{eng_flag}",
         )
         name = st.text_input(tr("收款人英文登记姓名"), profile["name"], key="base_name_" + holder)
         doc_list = [r["document"] for r in RECIPIENTS]
@@ -1393,8 +1412,8 @@ def standard_bank_payment(owner, stamp, minutes, step):
         )
         sample_id = st.text_input(tr("收款人证件号码（仅输入手册中的虚构号码）"), profile["sample_id"], key="base_id_" + holder)
         number = st.text_input(
-            tr("收款账号" if recipient_bank else "香港手机号（+852）"),
-            profile["account"] if recipient_bank else profile["phone"],
+            tr("收款账号" if method == "银行账户" else "香港手机号（+852）"),
+            profile["account"] if method == "银行账户" else profile["phone"],
             key="base_num_" + holder + method,
         )
 
@@ -1544,16 +1563,12 @@ def payment(owner, clock):
         )
         st.session_state["selected_method"] = method
         rb_labels = {b: tr(f"{b} · 收款手续费 {money(RECEIVING_FEES[b])} CNY") for b in RECEIVING_FEES}
-        recipient_bank = (
-            st.selectbox(
-                tr("香港收款银行"),
-                list(RECEIVING_FEES),
-                index=list(RECEIVING_FEES).index(profile["bank"]),
-                key=f"recv_bank_{holder}_{eng_flag}",
-                format_func=rb_labels.get,
-            )
-            if method == "银行账户"
-            else ""
+        recipient_bank = st.selectbox(
+            tr("香港收款银行"),
+            list(RECEIVING_FEES),
+            index=list(RECEIVING_FEES).index(profile["bank"]),
+            key=f"recv_bank_{holder}_{eng_flag}",
+            format_func=rb_labels.get,
         )
         name = st.text_input(tr("收款人英文登记姓名"), profile["name"], key="name_" + holder)
         doc_opts = [r["document"] for r in RECIPIENTS]
@@ -1566,11 +1581,11 @@ def payment(owner, clock):
         )
         sample_id = st.text_input(tr("收款人证件号码（仅输入手册中的虚构号码）"), profile["sample_id"], key="id_" + holder)
         number = st.text_input(
-            tr("收款账号" if recipient_bank else "香港手机号（+852）"),
-            profile["account"] if recipient_bank else profile["phone"],
+            tr("收款账号" if method == "银行账户" else "香港手机号（+852）"),
+            profile["account"] if method == "银行账户" else profile["phone"],
             key="number_" + holder + method,
         )
-        unavailable = (not require_consent) and recipient_bank == "中大银行" and (holder == "陈大文" or number == RECIPIENTS[1]["account"] or name.strip() == "CHENDAIWEN")
+        unavailable = (not require_consent) and recipient_bank == "中大银行" and (holder == "陈大文" or number in (RECIPIENTS[1]["account"], RECIPIENTS[1]["phone"]) or name.strip() == "CHENDAIWEN")
         if unavailable:
             st.error(tr("未能查到收款账户"))
             if not st.session_state.get("missing_account") and _claim_dialog():

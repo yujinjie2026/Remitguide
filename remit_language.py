@@ -165,6 +165,40 @@ _STRINGS = """
 检查编号|Check ID
 检查场景|Check Scenario
 保护方式|Protection Method
+200 笔测试样本 · 左右分组独立运行|200 Test Transfers · Separate Group Execution
+样本列表 (200 笔)|Sample Transfers (200)
+对照组明细 (200 笔)|Control Group Details (200)
+实验组明细 (200 笔)|Experimental Group Details (200)
+逐笔明细|Order Details
+统计图表|Summary Charts
+费率与隐私|Cost & Privacy
+结果筛选|Filter
+全部 (200)|All (200)
+实验组改对成功 (68)|Fixed by RemitGuide (68)
+实验组提前拦住免扣费 (26)|Blocked Safely (26)
+两组均到账 (96)|Credited in Both (96)
+开窗后风控或退汇 (10)|Post-07:00 Risk/Return (10)
+初始问题|Initial Issue
+对照组原因|Control Outcome
+实验组原因|RemitGuide Outcome
+单笔对照|Single Order View
+盲交被拒率 (%)|Avoidable Rejection Rate (%)
+订单结果分布 (200 笔)|Outcome Breakdown (200)
+2. 夜间拦住免扣费|2. Blocked Safely
+3. 盲交被拒扣费|3. Rejected w/ Fee
+4. 开窗风控/退汇|4. Post-07:00 Return
+场景汇总|Scenario Summary
+报价时点|Quote Hour
+总成本率对比 (bps)|Cost Rate Comparison (bps)
+锁价前后隔夜波动 (HKD)|Overnight FX Fluctuation (HKD)
+5,000 CNY 比价明细|5,000 CNY Quote Comparison
+隐私检查|Privacy Check
+银行账户 · 中大银行 (0收款费)|Bank Account · CU Bank (0 fee)
+香港手机号 FPS · 中大银行 (0收款费)|HK Mobile FPS · CU Bank (0 fee)
+银行账户 · 香港银行 (+5 CNY收款费)|Bank Account · Hong Kong Bank (+5 CNY fee)
+香港手机号 FPS · 香港银行 (+5 CNY收款费)|HK Mobile FPS · Hong Kong Bank (+5 CNY fee)
+(0收款费)|(0 fee)
+(+5收款费)|(+5 CNY fee)
 执行前余额不足，未扣款。|Insufficient balance at execution. No debit made.
 已发送至模拟银行。|Sent to the simulated bank.
 银行拒绝本次交易，未扣款。|Bank rejected the transfer. No debit made.
@@ -341,35 +375,7 @@ Open API 授权控制|Open API Consent
 原实收|previous credit
 已确认新报价|accepted refreshed quote
 无无谓损耗|Zero avoidable loss
-对比实验与机制评估|Comparative Study & Mechanism Evaluation
-对照验证|Comparative Validation
-基线对照 vs. 仅前端校验 vs. RemitGuide|Baseline vs. Client-Only vs. RemitGuide
-基于 200 笔合成汇款样本 · 覆盖提案 8 类场景 · 验证全成本透明化与跨行预检机制|200 synthetic transfers across 8 scenario types · Evaluating cost transparency and cross-bank pre-check
-07:05 有效到账率|07:05 Settlement Rate
-可避免清算拒付率|Avoidable Clearing Rejections
-5,000 CNY 比价最高增收|Max Extra Credit (5,000 CNY)
-敏感明文外泄数|Raw PII Exposure
-对比基线组|vs. Baseline
-跨行与免入账费路径差额|Multi-bank & fee-free route spread
-600 次运行与 5 组探针验证|600 runs & 5 security probes verified
-导出合成样本集 CSV|Export Synthetic Dataset (CSV)
-导出对比实验结果 CSV|Export Experiment Results (CSV)
-三组消融对比|Ablation Study
-成本透明与锁价分析|Cost & Rate-Lock Analysis
-8 类场景验证与单笔回放|8-Scenario Matrix & Replay
-隐私安全审计与样本集|Privacy Audit & Dataset
-传统对照组（无预检直连）|Baseline (Direct at 07:00)
-仅前端校验组（无Open API）|Client-Only Check (No Open API)
-RemitGuide 实验组（完整版）|RemitGuide Enhanced (Full)
-三组消融对比：本地语法检查与跨行 Open API 预检的分层作用|Three-Group Ablation: Local Syntax Validation vs. Cross-Bank Open API Pre-check
-同一批 200 笔夜间汇款请求分别输入三组模型。仅前端校验无法识别未开户收款行、未登记转数快号码、同名档案不符及跨行额度冲突；RemitGuide 通过银行接口在夜间引导修正，并将受限或待复核申请拦截在 07:00 清算窗口之外。|The same 200 overnight requests are evaluated across three groups. Client-only checks cannot detect unlinked accounts, unregistered FPS numbers, profile mismatches, or cross-bank cap conflicts; RemitGuide resolves fixable issues overnight and blocks restricted requests before the 07:00 clearing window.
-核心指标对比 (%)|Key Performance Metrics (%)
-200 笔汇款请求全流程去向分布|Lifecycle Outcome Distribution (N=200)
-评估指标|Metric
-比例 (%)|Percentage (%)
-07:05 有效到账率 (%)|07:05 Settlement Rate (%)
-可避免清算废单率 (%)|Avoidable Clearing Rejections (%)
-夜间前置纠错率 (%)|Overnight Error Recovery (%)
+核心指标对比 (%)|Key Metrics (%)
 订单笔数 (N=200)|Transfer Count (N=200)
 订单笔数|Transfer Count
 订单去向|Outcome Category
@@ -428,9 +434,8 @@ RemitGuide前置安全拦截|RemitGuide Pre-blocked
 香港手机号 FPS (0入账费)|HK Mobile FPS (0 fee)
 香港银行账户|Hong Kong Bank Account
 中大银行账户|CU Bank Account
-提案第 4.2.1 与 5.4 节：8 类业务与异常场景验证矩阵|Proposal Sections 4.2.1 & 5.4: 8-Scenario Validation Matrix
-单笔样本三组处理流程对照|Single-Case Three-Group Execution Comparison
-选择合成样本查看三组状态流转|Select a synthetic case to inspect group-by-group execution
+评估指标|Metric
+比例 (%)|Percentage (%)
 样本编号|Case ID
 子场景|Sub-scenario
 场景说明|Description

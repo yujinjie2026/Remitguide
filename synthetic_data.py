@@ -5,8 +5,8 @@
    南向业务营业窗口 (07:00–23:00)、同名账户汇款规则、8 位转数快 (FPS) 手机号与银行账户双路径标准。
 2. 报价与资费参数：参考参与银行公开零售资费结构（固定电报/手续费、按比例收费、收款行入账附加费）
    及离岸人民币兑港元 (CNY/100 HKD) 夜间逐小时波动区间 (92.10–92.90)。
-3. 样本规模与分布：共构造 200 笔夜间/跨窗口汇款意图样本，完整覆盖提案第 4.2.1 与 5.4 节定义的
-   8 大业务与异常场景，用于驱动「传统对照组 vs. 仅前端校验组 vs. RemitGuide 完整实验组」对比实验。
+3. 样本规模与分布：共构造 200 笔夜间/跨窗口汇款意图样本，完整覆盖 8 类常见汇款与异常场景，
+   用于驱动「对照组（传统银行） vs. 实验组（RemitGuide）」对比实验。
 """
 
 from copy import deepcopy
@@ -64,13 +64,13 @@ TYPICAL_BUDGETS = (800, 1500, 3000, 5000, 8000, 10000, 12000)
 
 def _make_base_input(holder, method="银行账户", recv_bank=None):
     tpl = BASE_TEMPLATES[holder]
-    chosen_recv = recv_bank if recv_bank is not None else (tpl["bank"] if method == "银行账户" else "")
+    chosen_recv = recv_bank if recv_bank is not None else tpl["bank"]
     return {
         "holder": holder,
         "name": tpl["name"],
         "method": method,
         "number": tpl["account"] if method == "银行账户" else tpl["phone"],
-        "bank": chosen_recv if method == "银行账户" else "",
+        "bank": chosen_recv,
         "address": tpl["address"],
         "document": tpl["document"],
         "sample_id": tpl["sample_id"],
@@ -116,7 +116,7 @@ def build_synthetic_orders():
         method = "银行账户" if i % 3 != 2 else "香港手机号"
         # 张三和 Kevin 若走银行账户，部分初始默认选了收 5 元入账费的香港银行，可测试多路径优化空间
         recv_bank = None
-        if method == "银行账户" and holder in ("张三", "Kevin James") and i % 2 == 0:
+        if holder in ("张三", "Kevin James") and i % 2 == 0:
             recv_bank = "香港银行"
         raw = _make_base_input(holder, method=method, recv_bank=recv_bank)
         currency = "CNY" if i % 9 == 8 else "HKD"
@@ -205,9 +205,9 @@ def build_synthetic_orders():
             # 手机号带 +852 前缀或少一位
             raw["method"] = "香港手机号"
             fixed["method"] = "香港手机号"
-            fixed["bank"] = ""
+            fixed["bank"] = BASE_TEMPLATES[holder]["bank"]
             fixed["number"] = BASE_TEMPLATES[holder]["phone"]
-            raw["bank"] = ""
+            raw["bank"] = BASE_TEMPLATES[holder]["bank"]
             raw["number"] = "+852" + fixed["number"] if i % 4 == 1 else fixed["number"][:7]
             subtype = "手机号带区号或位数不符"
             desc = f"{holder}填写香港手机号带国际区号或仅 7 位，修正为 8 位半角数字"
@@ -538,7 +538,7 @@ PRIVACY_AUDIT_PROBES = [
         "probe_id": "SEC-01",
         "attack_vector": "遍历8位香港手机号探测绑卡实名",
         "holder": "张三",
-        "override": {"method": "香港手机号", "number": "90000088", "bank": ""},
+        "override": {"method": "香港手机号", "number": "90000088", "bank": "中大银行"},
         "sensitive_secrets": ("110101199001010015", "A123456(3)", "P00000001", "1000000001", "Cedar Court"),
         "expected_safe_behavior": "仅返回「未取得可用收款登记」，不暴露任何他人姓名或账户状态",
     },

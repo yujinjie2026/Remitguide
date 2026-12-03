@@ -45,7 +45,7 @@ Try `23:30`, `07:03`, `09:15`, and `15:00` in sequence. The sidebar line chart d
 
 ## 2. Valid Payers and Recipients
 
-The default quoting bank is Bay Bank; Minggang Bank and Ocean Bank are also available. Simulated receiving bank surcharges are `CNY 0` at CU Bank, `CNY 5` at Hong Kong Bank, and `CNY 0` via the Hong Kong mobile (FPS) route. Total fees are deducted from the total CNY budget prior to FX conversion.
+The default quoting bank is Bay Bank; Minggang Bank and Ocean Bank are also available. Simulated receiving bank surcharges apply by receiving bank for both bank account and Hong Kong mobile (FPS) transfers: `CNY 0` at CU Bank and `CNY 5` at Hong Kong Bank. Total fees are deducted from the total CNY budget prior to FX conversion.
 
 | Payer | Registered address |
 | --- | --- |
@@ -106,16 +106,16 @@ Under `Open API Consent` in the sidebar, `Require Bank Approval` is enabled by d
 | Use another registered recipient's account with the original payer's name and ID | Blocked for violating own-account transfer rules |
 | Rewind and re-advance the clock or query repeatedly | Idempotent state machine preserves the same transaction ID without duplicate debits |
 
-## 6. Comparative Study and Per-Transfer Breakdown (`synthetic_data.py`)
+## 6. Comparative Study (`synthetic_data.py`)
 
-Open `Comparative Study` in the sidebar to run the same **200 rule-based test transfers** (`synthetic_data.py`, covering all 8 scenario categories in Sections 4.2.1 and 5.4 of the proposal) separately in the Control Group and Experimental Group, inspect every transfer's exact input issue and outcome reason, and export CSV results:
+Open `Comparative Study` in the sidebar to run the same **200 rule-based test transfers** (`synthetic_data.py`, covering all 8 remittance and exception scenario categories) separately in the Control Group and Experimental Group, inspect every transfer's exact input issue and outcome reason, and export CSV results:
 
 1. **Separate Group Execution**:
-   * **Control Group (Standard Bank)**: Click `Run Control Group (200 Cases)` to watch batch-by-batch execution. Without overnight checks or multi-bank comparison, all 200 orders are submitted and debited at `07:00`; `96 / 200` (`48.0%`) settle at `07:05`, while `104 / 200` are rejected and returned at `07:10` with `CNY 1,584.00` in fees lost on returns.
+   * **Control Group (Standard Bank)**: Click `Run Control Group (200 Cases)` to watch batch-by-batch execution. Without overnight checks or multi-bank comparison, all 200 orders are submitted and debited at `07:00`; `96 / 200` (`48.0%`) settle at `07:05`, while `104 / 200` are rejected and returned at `07:10` with `CNY 1,639.00` in fees lost on returns.
    * **Experimental Group (RemitGuide)**: Click `Run Experimental Group (200 Cases)` to watch batch-by-batch execution. Overnight format checks and bank Open API pre-validation guide users to fix `68` correctable errors, hold `26` restricted or review cases before `07:00` with zero fee loss, and lift `07:05` settlement to `164 / 200` (`82.0%`).
-2. **Per-Transfer Details & Reasons (200)**: Lists each order's `Initial Input Situation`, `Control Group Outcome & Reason`, and `Experimental Group Outcome & Reason`, with outcome filters and a side-by-side single-transfer timeline viewer.
-3. **Charts & 8-Scenario Summary**: Compares key outcome rates, final outcome distributions across all 200 transfers, and counts across the 8 scenario categories.
-4. **Rate Comparison & Privacy Check**: Evaluates cost rates (`bps`) across 7 transfer tiers (`CNY 500` to `CNY 25,000`), 3 banks, and 3 receiving routes, compares unlocked vs. locked overnight FX ranges, and verifies `0` raw ID, account, or street-address leaks across API payloads and stored records.
+2. **Order Details**: Lists each order's `Initial Issue`, `Control Outcome`, and `RemitGuide Outcome`, with outcome filters and a side-by-side `Single Order View` timeline viewer.
+3. **Summary Charts**: Full-width charts comparing key outcome rates, final outcome breakdown across all 200 transfers, and the 8-scenario summary table.
+4. **Cost & Privacy**: Evaluates cost rates (`bps`) across 7 transfer tiers (`CNY 500` to `CNY 25,000`), 3 banks, and both receiving banks (applying identical receiving-bank fees to both bank account and FPS transfers), compares unlocked vs. locked overnight FX ranges, and verifies `0` raw ID, account, or street-address leaks.
 
 ## 7. Core Open API Interface Contracts
 
