@@ -776,9 +776,14 @@ def render_experiments_dashboard():
     eng_flag = int(bool(st.session_state.get("english", False)))
     st.header(tr("对比实验"))
     st.markdown(
-        f'<div class="route"><strong>{tr("对照组（传统银行）")}</strong>'
-        f'<span> · </span><strong>{tr("仅格式检查组")}</strong>'
-        f'<span> · </span><strong>{tr("实验组（RemitGuide）")}</strong>'
+        f'<div class="route route-exp">'
+        f'<div class="grp-row">'
+        f'<strong class="grp-chip">{tr("对照组（传统银行）")}</strong>'
+        f'<span class="grp-sep">→</span>'
+        f'<strong class="grp-chip">{tr("仅格式检查组")}</strong>'
+        f'<span class="grp-sep">→</span>'
+        f'<strong class="grp-chip">{tr("实验组（RemitGuide）")}</strong>'
+        f'</div>'
         f'<small>{tr("200 笔测试样本 · 三组独立运行对比")}</small></div>',
         unsafe_allow_html=True,
     )
@@ -811,7 +816,8 @@ def render_experiments_dashboard():
     col_ctrl_box, col_fmt_box, col_rg_box = st.columns(3)
 
     with col_ctrl_box.container(border=True):
-        st.subheader(tr("对照组（传统银行）"))
+        st.subheader(tr("对照组"))
+        st.caption(tr("传统银行 · 无夜间预检"))
         run_ctrl = st.button(
             tr("重新运行对照组" if ctrl_done else "运行对照组 (200 笔)"),
             key="btn_run_ctrl",
@@ -827,17 +833,16 @@ def render_experiments_dashboard():
             ctrl_ok = int(df_ctrl["07:05有效到账"].sum())
             ctrl_fail = len(df_ctrl) - ctrl_ok
             ctrl_fee_lost = float(df_ctrl["退汇损耗手续费CNY"].sum())
-            m1, m2 = st.columns(2)
-            m1.metric(tr("07:05 成功到账"), f"{ctrl_ok} / 200 ({ctrl_ok / 2.0:.1f}%)")
-            m2.metric(tr("07:05 被拒并退回"), f"{ctrl_fail} / 200")
-            m3, m4 = st.columns(2)
-            m3.metric(tr("提交银行笔数"), f"{int(df_ctrl['提交清算次数'].sum())} / 200")
-            m4.metric(tr("退回白扣手续费"), f"{ctrl_fee_lost:,.2f} CNY")
+            st.metric(tr("07:05 成功到账"), f"{ctrl_ok} / 200 ({ctrl_ok / 2.0:.1f}%)")
+            st.metric(tr("07:05 被拒并退回"), f"{ctrl_fail} / 200")
+            st.metric(tr("提交银行笔数"), f"{int(df_ctrl['提交清算次数'].sum())} / 200")
+            st.metric(tr("退回白扣手续费"), f"{ctrl_fee_lost:,.2f} CNY")
         else:
             st.caption(tr("尚未运行对照组，点击上方按钮开始执行。"))
 
     with col_fmt_box.container(border=True):
         st.subheader(tr("仅格式检查组"))
+        st.caption(tr("仅网页检查 · 无银行接口"))
         run_fmt = st.button(
             tr("重新运行格式检查组" if fmt_done else "运行格式检查组 (200 笔)"),
             key="btn_run_fmt",
@@ -853,17 +858,16 @@ def render_experiments_dashboard():
             fmt_ok = int(df_fmt["07:05有效到账"].sum())
             fmt_fixed = int(df_fmt["夜间纠错挽回"].sum())
             fmt_fee_lost = float(df_fmt["退汇损耗手续费CNY"].sum())
-            f1, f2 = st.columns(2)
-            f1.metric(tr("07:05 成功到账"), f"{fmt_ok} / 200 ({fmt_ok / 2.0:.1f}%)")
-            f2.metric(tr("网页提示改对"), f"{fmt_fixed} / 200")
-            f3, f4 = st.columns(2)
-            f3.metric(tr("提交银行笔数"), f"{int(df_fmt['提交清算次数'].sum())} / 200")
-            f4.metric(tr("退回白扣手续费"), f"{fmt_fee_lost:,.2f} CNY")
+            st.metric(tr("07:05 成功到账"), f"{fmt_ok} / 200 ({fmt_ok / 2.0:.1f}%)")
+            st.metric(tr("网页提示改对"), f"{fmt_fixed} / 200")
+            st.metric(tr("提交银行笔数"), f"{int(df_fmt['提交清算次数'].sum())} / 200")
+            st.metric(tr("退回白扣手续费"), f"{fmt_fee_lost:,.2f} CNY")
         else:
             st.caption(tr("尚未运行格式检查组，点击上方按钮开始执行。"))
 
     with col_rg_box.container(border=True):
-        st.subheader(tr("实验组（RemitGuide）"))
+        st.subheader(tr("实验组"))
+        st.caption(tr("RemitGuide · 银行接口预检"))
         run_rg = st.button(
             tr("重新运行实验组" if rg_done else "运行实验组 (200 笔)"),
             key="btn_run_rg",
@@ -879,12 +883,10 @@ def render_experiments_dashboard():
             rg_ok = int(df_rg["07:05有效到账"].sum())
             rg_fixed = int(df_rg["夜间纠错挽回"].sum())
             rg_blocked = int(df_rg["前置安全拦截"].sum())
-            r1, r2 = st.columns(2)
-            r1.metric(tr("07:05 成功到账"), f"{rg_ok} / 200 ({rg_ok / 2.0:.1f}%)")
-            r2.metric(tr("夜间改对笔数"), f"{rg_fixed} / 200")
-            r3, r4 = st.columns(2)
-            r3.metric(tr("提交银行笔数"), f"{int(df_rg['提交清算次数'].sum())} / 200")
-            r4.metric(tr("夜间拦住免扣费"), f"{rg_blocked} / 200")
+            st.metric(tr("07:05 成功到账"), f"{rg_ok} / 200 ({rg_ok / 2.0:.1f}%)")
+            st.metric(tr("夜间改对笔数"), f"{rg_fixed} / 200")
+            st.metric(tr("提交银行笔数"), f"{int(df_rg['提交清算次数'].sum())} / 200")
+            st.metric(tr("夜间拦住免扣费"), f"{rg_blocked} / 200")
         else:
             st.caption(tr("尚未运行实验组，点击上方按钮开始执行。"))
 
@@ -2000,7 +2002,7 @@ def main():
     st.session_state["_dialog_used"] = False
     _ensure_bank_portal_process()
 
-    st.markdown("""<style>[data-testid="stSidebar"] {background:#edf4f4} h1,h2,h3 {color:#164853} [data-testid="stMainBlockContainer"] {max-width:78rem;padding-top:2.4rem;padding-bottom:4rem} [data-testid="stMetricValue"] {color:#126963;font-variant-numeric:tabular-nums}.route {background:radial-gradient(ellipse at 90% 10%,#347672,transparent 50%),linear-gradient(110deg,#103b49,#24575b);padding:1.4rem 1.8rem;border-radius:16px;border-bottom:4px solid #68baaa;color:white;margin-bottom:.8rem;min-height:7.2rem}.route strong{font-size:clamp(1.2rem,2.3vw,1.75rem)}.route span{color:#97d8ca;letter-spacing:.14em}.route small{display:block;margin-top:.5rem;color:#d4e8e4}[data-testid="stMetric"]{padding:.7rem 1rem;border-left:4px solid #30938b;background:#eff7f5;border-radius:0 12px 12px 0;color:#173f46}[data-testid="stVerticalBlockBorderWrapper"]{box-shadow:0 4px 18px rgba(22,72,83,.07);background:#fff;border-color:#dbe6e3;border-radius:18px} [data-testid="stExpander"]{border-radius:14px;overflow:hidden} [data-testid="stBaseButton-primary"]{background:#116757;border-color:#116757;border-radius:12px;font-weight:650} #MainMenu, [data-testid="stMainMenu"] {display:none!important} [data-testid="stColumn"] [data-testid="stColumn"] [data-testid="stMetricValue"]{font-size:clamp(1rem,2vw,1.65rem)}
+    st.markdown("""<style>[data-testid="stSidebar"] {background:#edf4f4} h1,h2,h3 {color:#164853} [data-testid="stMainBlockContainer"] {max-width:78rem;padding-top:2.4rem;padding-bottom:4rem} [data-testid="stMetricValue"] {color:#126963;font-variant-numeric:tabular-nums}.route {background:radial-gradient(ellipse at 90% 10%,#347672,transparent 50%),linear-gradient(110deg,#103b49,#24575b);padding:1.3rem 1.7rem;border-radius:16px;border-bottom:4px solid #68baaa;color:white;margin-bottom:.8rem;min-height:6.4rem}.route strong{font-size:clamp(1.2rem,2.3vw,1.75rem)}.route span{color:#97d8ca;letter-spacing:.14em}.route small{display:block;margin-top:.45rem;color:#d4e8e4}.route-exp .grp-row{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .55rem}.route-exp .grp-chip{font-size:clamp(1.02rem,1.42vw,1.28rem)!important;white-space:nowrap;letter-spacing:normal}.route-exp .grp-sep{letter-spacing:normal!important;font-weight:600}[data-testid="stMetric"]{padding:.58rem .95rem;border-left:4px solid #30938b;background:#eff7f5;border-radius:0 12px 12px 0;color:#173f46}[data-testid="stMetricLabel"],[data-testid="stMetricLabel"]>div,[data-testid="stMetricLabel"] p{white-space:normal!important;overflow:visible!important;text-overflow:unset!important;line-height:1.3!important}[data-testid="stMetricValue"],[data-testid="stMetricValue"]>div{white-space:normal!important;overflow:visible!important;text-overflow:unset!important;font-size:clamp(1.18rem,1.55vw,1.42rem)!important;line-height:1.25!important}[data-testid="stDownloadButton"] button p,[data-testid="stBaseButton-secondary"] p,[data-testid="stBaseButton-primary"] p{white-space:normal!important;overflow:visible!important;text-overflow:unset!important}[data-testid="stVerticalBlockBorderWrapper"]{box-shadow:0 4px 18px rgba(22,72,83,.07);background:#fff;border-color:#dbe6e3;border-radius:18px} [data-testid="stExpander"]{border-radius:14px;overflow:hidden} [data-testid="stBaseButton-primary"]{background:#116757;border-color:#116757;border-radius:12px;font-weight:650} #MainMenu, [data-testid="stMainMenu"] {display:none!important}
     [data-testid="stApp"] {background:radial-gradient(circle at 85% 12%, #d8ece8 0%, transparent 45%), linear-gradient(135deg, #e7f2ef 0%, #f7fbfa 60%, #edf4f4 100%);}
     [data-testid="stMain"], [data-testid="stHeader"] {background:transparent}
     [data-testid="stSidebar"] {background:rgba(240,247,246,.95)}

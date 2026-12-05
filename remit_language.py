@@ -168,6 +168,11 @@ _STRINGS = """
 保护方式|Protection Method
 200 笔测试样本 · 左右分组独立运行|200 Test Transfers · Separate Group Execution
 200 笔测试样本 · 三组独立运行对比|200 Test Transfers · Run Each Group Separately
+对照组|Control Group
+实验组|Experimental Group
+传统银行 · 无夜间预检|Standard Bank · No Pre-check
+仅网页检查 · 无银行接口|Web Check Only · No Bank API
+RemitGuide · 银行接口预检|RemitGuide · Bank API Pre-check
 仅格式检查组|Format-Check Group
 运行格式检查组 (200 笔)|Run Format-Check Group (200 Cases)
 重新运行格式检查组|Re-run Format-Check Group
