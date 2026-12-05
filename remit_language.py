@@ -158,6 +158,7 @@ _STRINGS = """
 已完成|Completed
 200 笔测试汇款单初始情况一览|Initial Setup of 200 Test Transfers
 请点击上方按钮分别运行对照组和实验组，查看运行过程与每笔订单的具体结果。|Click the buttons above to run the Control Group and Experimental Group separately and inspect each transfer's outcome.
+请点击上方按钮分别运行三组测试，查看运行过程与每笔订单的具体结果。|Click the buttons above to run each of the three groups separately and inspect every transfer's outcome.
 对照组逐笔运行结果 (200 笔)|Control Group Per-Transfer Results (200)
 实验组逐笔运行结果 (200 笔)|Experimental Group Per-Transfer Results (200)
 5,000 CNY 不同银行与收款方式比价表|Comparison Table Across Banks & Routes (5,000 CNY)
@@ -166,6 +167,33 @@ _STRINGS = """
 检查场景|Check Scenario
 保护方式|Protection Method
 200 笔测试样本 · 左右分组独立运行|200 Test Transfers · Separate Group Execution
+200 笔测试样本 · 三组独立运行对比|200 Test Transfers · Run Each Group Separately
+仅格式检查组|Format-Check Group
+运行格式检查组 (200 笔)|Run Format-Check Group (200 Cases)
+重新运行格式检查组|Re-run Format-Check Group
+正在运行格式检查组...|Running Format-Check Group...
+格式检查组运行完成|Format-Check Group Completed
+尚未运行格式检查组，点击上方按钮开始执行。|Format-Check Group has not been run yet. Click above to start.
+请继续运行其余组别，全部完成后展示三组对比图表与逐笔对照表。|Run the remaining group(s) to unlock the three-group comparison charts and full per-order table.
+网页提示改对|Fixed by Format Check
+夜间拦住免扣费|Blocked Safely (No Debit)
+格式检查组明细 (200 笔)|Format-Check Group Details (200)
+导出对照组 CSV|Export Control CSV
+导出格式检查组 CSV|Export Format-Check CSV
+导出实验组 CSV|Export RemitGuide CSV
+导出三组逐笔对照 CSV|Export 3-Group Comparison CSV
+格式检查已改对 (32)|Fixed by Format Check (32)
+仅实验组改对成功 (36)|Fixed Only by RemitGuide (36)
+仅实验组提前拦住免扣费 (26)|Blocked Safely by RemitGuide (26)
+三组均到账 (96)|Credited in All Three (96)
+格式检查组状态|Format-Check State
+格式检查组原因|Format-Check Outcome
+改对后成功：网页检查发现格式错，改对后于 07:00 提交，07:05 到账|Fixed & Credited: Webpage check caught format error; fixed and credited at 07:05
+成功到账：网页格式检查通过，07:00 扣款提交，07:05 到账|Credited: Passed webpage format check, debited at 07:00, credited at 07:05
+失败退回：文字格式合法但无银行接口查验，07:00 照常扣款发出，07:05 被拒退回（白扣手续费）|Failed & Returned: Format looked valid without bank API check; sent at 07:00, rejected at 07:05 (fee lost)
+对照组到账|Control Credited
+格式检查组到账|Format-Check Credited
+实验组到账|RemitGuide Credited
 样本列表 (200 笔)|Sample Transfers (200)
 对照组明细 (200 笔)|Control Group Details (200)
 实验组明细 (200 笔)|Experimental Group Details (200)

@@ -108,13 +108,14 @@ Under `Open API Consent` in the sidebar, `Require Bank Approval` is enabled by d
 
 ## 6. Comparative Study (`synthetic_data.py`)
 
-Open `Comparative Study` in the sidebar to run the same **200 rule-based test transfers** (`synthetic_data.py`, covering all 8 remittance and exception scenario categories) separately in the Control Group and Experimental Group, inspect every transfer's exact input issue and outcome reason, and export CSV results:
+Open `Comparative Study` in the sidebar to run the same **200 rule-based test transfers** (`synthetic_data.py`, covering all 8 remittance and exception scenario categories) separately across three groups, inspect every transfer's exact input issue and outcome reason, and export CSV results:
 
 1. **Separate Group Execution**:
-   * **Control Group (Standard Bank)**: Click `Run Control Group (200 Cases)` to watch batch-by-batch execution. Without overnight checks or multi-bank comparison, all 200 orders are submitted and debited at `07:00`; `96 / 200` (`48.0%`) settle at `07:05`, while `104 / 200` are rejected and returned at `07:10` with `CNY 1,639.00` in fees lost on returns.
-   * **Experimental Group (RemitGuide)**: Click `Run Experimental Group (200 Cases)` to watch batch-by-batch execution. Overnight format checks and bank Open API pre-validation guide users to fix `68` correctable errors, hold `26` restricted or review cases before `07:00` with zero fee loss, and lift `07:05` settlement to `164 / 200` (`82.0%`).
-2. **Order Details**: Lists each order's `Initial Issue`, `Control Outcome`, and `RemitGuide Outcome`, with outcome filters and a side-by-side `Single Order View` timeline viewer.
-3. **Summary Charts**: Full-width charts comparing key outcome rates, final outcome breakdown across all 200 transfers, and the 8-scenario summary table.
+   * **Control Group (Standard Bank)**: Click `Run Control Group (200 Cases)`. Without overnight checks or multi-bank comparison, all 200 orders are submitted and debited at `07:00`; `96 / 200` (`48.0%`) settle at `07:05`, while `104 / 200` are rejected and returned at `07:10` with `CNY 1,639.00` in fees lost on returns.
+   * **Format-Check Group**: Click `Run Format-Check Group (200 Cases)`. Webpage syntax checks catch and fix `32` format errors, lifting `07:05` settlement to `128 / 200` (`64.0%`); however, without bank API checks, unlinked receiving banks, unregistered FPS numbers, profile mismatches, and limit errors still go out at `07:00` and fail with return fees.
+   * **Experimental Group (RemitGuide)**: Click `Run Experimental Group (200 Cases)`. Overnight format checks and bank Open API pre-validation guide users to fix `68` correctable errors, hold `26` restricted or review cases before `07:00` with zero fee loss, and lift `07:05` settlement to `164 / 200` (`82.0%`).
+2. **Order Details**: Lists each order's `Initial Issue`, `Control Outcome`, `Format-Check Outcome`, and `RemitGuide Outcome`, with outcome filters and a three-column `Single Order View` timeline viewer.
+3. **Summary Charts**: Full-width charts comparing key outcome rates across the three groups, final outcome breakdown across all 200 transfers, and the 8-scenario summary table.
 4. **Cost & Privacy**: Evaluates cost rates (`bps`) across 7 transfer tiers (`CNY 500` to `CNY 25,000`), 3 banks, and both receiving banks (applying identical receiving-bank fees to both bank account and FPS transfers), compares unlocked vs. locked overnight FX ranges, and verifies `0` raw ID, account, or street-address leaks.
 
 ## 7. Core Open API Interface Contracts
