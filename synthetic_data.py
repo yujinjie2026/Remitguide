@@ -78,7 +78,6 @@ def _make_base_input(holder, method="银行账户", recv_bank=None):
 
 
 def build_synthetic_orders():
-    """确定性生成 200 笔覆盖 8 大场景的跨境汇款合成实验订单。"""
     cases = []
     seq = 1
 
