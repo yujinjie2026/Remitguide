@@ -102,7 +102,7 @@ def build_synthetic_orders():
             "fixed_data": deepcopy(raw_data if fixed_data is None else fixed_data),
             "issue": issue,
             "outcome": outcome,
-            "error_layer": error_layer,  # 无 / 本地格式层 / 跨行OpenAPI层 / 开窗执行层
+            "error_layer": error_layer,
             "fixable": fixable,
         })
         seq += 1
